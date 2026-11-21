@@ -18,7 +18,7 @@ export const userController = {
         const errorMsg = req.body?.errorMessage || "Database error: Can't reach database server at 127.0.0.1:3306 while inserting user";
         const statusCode = parseInt(req.body?.statusCode || '503', 10);
         const err = new Error(errorMsg);
-        err.stack = `PrismaClientInitializationError: ${errorMsg}\n    at PrismaClient.connect (user-management-api/src/config/database.js:42:15)\n    at async UserController.createUser (user-management-api/src/controllers/user.controller.js:33:18)`;
+        err.stack = `PrismaClientInitializationError: ${errorMsg}\n    at async UserController.createUser (user-management-api/src/controllers/user.controller.js:20:20)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`;
         
         logger.error(
           `${APP_NAME} :: ${FILE_NAME} :: createUser :: failed to create user with payload: ${JSON.stringify(req.body)}`,
@@ -94,7 +94,7 @@ export const userController = {
         const errorMsg = req.query.errorMessage || "Database error: Can't reach database server at 127.0.0.1:3306 while fetching all users";
         const statusCode = parseInt(req.query.statusCode || '503', 10);
         const err = new Error(errorMsg);
-        err.stack = `PrismaClientInitializationError: ${errorMsg}\n    at PrismaClient.connect (user-management-api/src/config/database.js:42:15)\n    at async UserController.getAllUsers (user-management-api/src/controllers/user.controller.js:90:18)`;
+        err.stack = `PrismaClientInitializationError: ${errorMsg}\n    at async UserController.getAllUsers (user-management-api/src/controllers/user.controller.js:96:20)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`;
         
         logger.error(
           `${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: failed to query database: ${errorMsg}`,
@@ -147,7 +147,7 @@ export const userController = {
         const errorMsg = req.query.errorMessage || `Database timeout: Connection lost while fetching user ID ${id}`;
         const statusCode = parseInt(req.query.statusCode || '504', 10);
         const err = new Error(errorMsg);
-        err.stack = `GatewayTimeoutException: ${errorMsg}\n    at PrismaClient.connect (user-management-api/src/config/database.js:42:15)`;
+        err.stack = `GatewayTimeoutException: ${errorMsg}\n    at async UserController.getUserById (user-management-api/src/controllers/user.controller.js:149:20)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`;
         
         logger.error(`${APP_NAME} :: ${FILE_NAME} :: getUserById :: failed to get user by id`, correlationId, err);
         return res.status(statusCode).json({
@@ -199,7 +199,7 @@ export const userController = {
         const errorMsg = req.body?.errorMessage || `Database deadlock: Lock wait timeout exceeded on updating user ID ${id}`;
         const statusCode = parseInt(req.body?.statusCode || '500', 10);
         const err = new Error(errorMsg);
-        err.stack = `DeadlockException: ${errorMsg}\n    at Query.Sequence._packetDispatch (mysql2/lib/commands/server_status.js:45:10)\n    at async UserController.updateUser (user-management-api/src/controllers/user.controller.js:145:18)`;
+        err.stack = `DeadlockException: ${errorMsg}\n    at Query.Sequence._packetDispatch (mysql2/lib/commands/server_status.js:45:10)\n    at async UserController.updateUser (user-management-api/src/controllers/user.controller.js:201:20)`;
         
         logger.error(
           `${APP_NAME} :: ${FILE_NAME} :: updateUser :: failed to update user ID ${id} with payload: ${JSON.stringify(req.body)}`,
@@ -285,7 +285,7 @@ export const userController = {
         const errorMsg = req.query.errorMessage || `Database error: Deadlock encountered while attempting to delete user ID ${id} from MySQL`;
         const statusCode = 500;
         const err = new Error(errorMsg);
-        err.stack = `DeadlockException: ${errorMsg}\n    at Query.Sequence._packetDispatch (mysql2/lib/commands/server_status.js:45:10)\n    at async UserController.deleteUser (user-management-api/src/controllers/user.controller.js:230:18)`;
+        err.stack = `DeadlockException: ${errorMsg}\n    at Query.Sequence._packetDispatch (mysql2/lib/commands/server_status.js:45:10)\n    at async UserController.deleteUser (user-management-api/src/controllers/user.controller.js:287:20)`;
         
         logger.error(
           `${APP_NAME} :: ${FILE_NAME} :: deleteUser :: failed to delete user ID ${id} (simulated error)`,

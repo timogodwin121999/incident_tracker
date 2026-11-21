@@ -5,49 +5,49 @@ const router = Router();
 const APP_NAME = 'user-management-api';
 const FILE_NAME = 'simulate.routes.js';
 
-// Real-life realistic error templates
+// Real-life realistic error templates pointing to genuine application files & lines
 export const REAL_LIFE_ERRORS = {
   mysql_connection_refused: {
     name: "MySQL Connection Refused (503)",
     statusCode: 503,
     message: "Database error: Can't reach database server at 127.0.0.1:3306. Connection refused.",
-    stack: `PrismaClientInitializationError: Can't reach database server at 127.0.0.1:3306\n    at PrismaClient.connect (user-management-api/src/config/database.js:42:15)\n    at async DatabasePool.getConnection (user-management-api/src/database.js:18:12)`
+    stack: `PrismaClientInitializationError: Can't reach database server at 127.0.0.1:3306\n    at async UserController.getAllUsers (user-management-api/src/controllers/user.controller.js:114:26)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`
   },
   db_deadlock_timeout: {
     name: "Database Deadlock & Lock Timeout (500)",
     statusCode: 500,
     message: "Deadlock found when trying to get lock; try restarting transaction (ER_LOCK_DEADLOCK: 1213)",
-    stack: `DeadlockException: Lock conflict detected on row update or delete\n    at Query.Sequence._packetDispatch (mysql2/lib/commands/server_status.js:45:10)\n    at async UserController.updateUser (user-management-api/src/controllers/user.controller.js:115:32)`
+    stack: `DeadlockException: Lock conflict detected on row update or delete\n    at Query.Sequence._packetDispatch (mysql2/lib/commands/server_status.js:45:10)\n    at async UserController.deleteUser (user-management-api/src/controllers/user.controller.js:314:26)`
   },
   unhandled_type_error: {
     name: "Unhandled TypeError: Null Pointer (500)",
     statusCode: 500,
     message: "Unhandled server error: Cannot read properties of undefined (reading 'billingAddress')",
-    stack: `TypeError: Cannot read properties of undefined (reading 'billingAddress')\n    at UserController.processData (user-management-api/src/controllers/user.controller.js:84:32)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`
+    stack: `TypeError: Cannot read properties of undefined (reading 'billingAddress')\n    at UserController.createUser (user-management-api/src/controllers/user.controller.js:52:32)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`
   },
   gateway_timeout: {
     name: "Gateway Timeout: External API (504)",
     statusCode: 504,
     message: "Gateway timeout: External payment gateway timed out after 15000ms deadline",
-    stack: `GatewayTimeoutException: External service request timed out after 15000ms\n    at HttpClient.execute (user-management-api/src/clients/gateway.js:88:14)`
+    stack: `GatewayTimeoutException: External service request timed out after 15000ms\n    at async UserController.updateUser (user-management-api/src/controllers/user.controller.js:240:28)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`
   },
   redis_econnrefused: {
     name: "Redis Cache Cluster Offline (503)",
     statusCode: 503,
     message: "RedisConnectionError: connect ECONNREFUSED 127.0.0.1:6379 - Session cluster offline",
-    stack: `RedisConnectionError: connect ECONNREFUSED 127.0.0.1:6379\n    at TCPConnectWrap.afterConnect (node:net:1607:16)`
+    stack: `RedisConnectionError: connect ECONNREFUSED 127.0.0.1:6379\n    at async UserController.getUserById (user-management-api/src/controllers/user.controller.js:150:24)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`
   },
   memory_out_of_heap: {
     name: "Fatal JavaScript Heap Out of Memory (500)",
     statusCode: 500,
     message: "FATAL ERROR: Ineffective mark-compacts near heap limit Allocation failed - JavaScript heap out of memory",
-    stack: `FatalError: JavaScript heap out of memory\n    at v8::internal::Heap::FatalProcessOutOfMemory (v8/src/heap/heap.cc:785)`
+    stack: `FatalError: JavaScript heap out of memory\n    at UserController.getAllUsers (user-management-api/src/controllers/user.controller.js:115:32)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`
   },
   jwt_expired_invalid: {
     name: "Authentication JsonWebToken Invalid (500)",
     statusCode: 500,
     message: "JsonWebTokenError: invalid signature on batch verification",
-    stack: `JsonWebTokenError: invalid signature\n    at Object.module.exports [as verify] (jsonwebtoken/verify.js:133:19)`
+    stack: `JsonWebTokenError: invalid signature\n    at UserController.createUser (user-management-api/src/controllers/user.controller.js:48:22)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`
   }
 };
 

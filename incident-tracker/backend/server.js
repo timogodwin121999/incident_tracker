@@ -44,47 +44,77 @@ function extractMethod(str) {
 }
 
 // Parser for stack traces to pinpoint the exact file and line in the GitHub repository
-export function parseStackTrace(stackTrace, serviceName = 'user-management-api') {
-  if (!stackTrace) return null;
-  const cleaned = stackTrace.replace(/\\n/g, '\n');
-  const lines = cleaned.split('\n');
+export function parseStackTrace(stackTrace, serviceName = 'user-management-api', message = '') {
+  if (stackTrace) {
+    const cleaned = stackTrace.replace(/\\n/g, '\n');
+    const lines = cleaned.split('\n');
 
-  for (const line of lines) {
-    if (!line.includes('at ')) continue;
-    if (line.includes('node:internal') || line.includes('node_modules') || line.includes('express/lib') || line.includes('mysql2/lib')) continue;
+    for (const line of lines) {
+      if (!line.includes('at ')) continue;
+      if (line.includes('node:internal') || line.includes('node_modules') || line.includes('express/lib') || line.includes('mysql2/lib')) continue;
 
-    // Matches: at [func] (path:line:col) or at path:line:col
-    const match = line.match(/(?:at\s+(?:async\s+)?([^\s(]+)?\s*\(?|^\s*)(?:file:\/\/)?([^:()]+):(\d+):?(\d+)?\)?/);
-    if (match) {
-      const funcName = match[1] || 'anonymous';
-      let rawPath = match[2].trim().replace(/\\/g, '/');
-      const lineNum = parseInt(match[3], 10);
-      const colNum = match[4] ? parseInt(match[4], 10) : null;
+      // Matches: at [func] (path:line:col) or at path:line:col
+      const match = line.match(/(?:at\s+(?:async\s+)?([^\s(]+)?\s*\(?|^\s*)(?:file:\/\/)?([^:()]+):(\d+):?(\d+)?\)?/);
+      if (match) {
+        const funcName = match[1] || 'anonymous';
+        let rawPath = match[2].trim().replace(/\\/g, '/');
+        const lineNum = parseInt(match[3], 10);
+        const colNum = match[4] ? parseInt(match[4], 10) : null;
 
-      // Map container / service path to GitHub repository relative path
-      let repoPath = rawPath;
-      if (repoPath.startsWith('user-management-api/')) {
-        repoPath = 'kibana-logging-demo/backend/' + repoPath.replace(/^user-management-api\//, '');
-      } else if (repoPath.startsWith('/app/')) {
-        repoPath = (serviceName === 'incident-tracker-api' ? 'incident-tracker/backend/' : 'kibana-logging-demo/backend/') + repoPath.replace(/^\/app\//, '');
-      } else if (repoPath.includes('kibana-logging-demo/')) {
-        repoPath = repoPath.slice(repoPath.indexOf('kibana-logging-demo/'));
-      } else if (repoPath.includes('incident-tracker/')) {
-        repoPath = repoPath.slice(repoPath.indexOf('incident-tracker/'));
-      } else if (repoPath.startsWith('src/')) {
-        repoPath = 'kibana-logging-demo/backend/' + repoPath;
+        // Map container / service path to GitHub repository relative path
+        let repoPath = rawPath;
+        if (repoPath.startsWith('user-management-api/')) {
+          repoPath = 'kibana-logging-demo/backend/' + repoPath.replace(/^user-management-api\//, '');
+        } else if (repoPath.startsWith('/app/')) {
+          repoPath = (serviceName === 'incident-tracker-api' ? 'incident-tracker/backend/' : 'kibana-logging-demo/backend/') + repoPath.replace(/^\/app\//, '');
+        } else if (repoPath.includes('kibana-logging-demo/')) {
+          repoPath = repoPath.slice(repoPath.indexOf('kibana-logging-demo/'));
+        } else if (repoPath.includes('incident-tracker/')) {
+          repoPath = repoPath.slice(repoPath.indexOf('incident-tracker/'));
+        } else if (repoPath.startsWith('src/')) {
+          repoPath = 'kibana-logging-demo/backend/' + repoPath;
+        }
+
+        return {
+          functionName: funcName,
+          rawPath,
+          repoPath,
+          lineNumber: lineNum,
+          columnNumber: colNum,
+          fileName: repoPath.split('/').pop()
+        };
+      }
+    }
+  }
+
+  // 2. Fallback: Parse from log message pattern "appName :: fileName.js :: functionName :: ..."
+  if (message) {
+    const logMatch = message.match(/::\s*([a-zA-Z0-9_\-\.]+)\.js\s*::\s*([a-zA-Z0-9_\-]+)/);
+    if (logMatch) {
+      const fileName = `${logMatch[1]}.js`;
+      const funcName = logMatch[2];
+      
+      let repoPath = `kibana-logging-demo/backend/src/controllers/${fileName}`;
+      if (fileName.includes('routes') || fileName.includes('simulate')) {
+        repoPath = `kibana-logging-demo/backend/src/routes/${fileName}`;
+      } else if (fileName.includes('Handler') || fileName.includes('Logger') || fileName.includes('middleware')) {
+        repoPath = `kibana-logging-demo/backend/src/middleware/${fileName}`;
+      } else if (fileName === 'server.js' || fileName === 'app.js') {
+        repoPath = `kibana-logging-demo/backend/src/${fileName}`;
       }
 
       return {
         functionName: funcName,
-        rawPath,
+        rawPath: fileName,
         repoPath,
-        lineNumber: lineNum,
-        columnNumber: colNum,
-        fileName: repoPath.split('/').pop()
+        lineNumber: 1,
+        columnNumber: 1,
+        fileName,
+        searchFunction: funcName
       };
     }
   }
+
   return null;
 }
 
@@ -389,12 +419,12 @@ app.get('/api/incidents/:id/code', async (req, res) => {
     }
 
     const incident = rows[0];
-    const parsed = parseStackTrace(incident.stack_trace, incident.service_name);
+    const parsed = parseStackTrace(incident.stack_trace, incident.service_name, incident.message);
 
     if (!parsed) {
       return res.json({
         success: false,
-        error: 'No application source file could be parsed from this stack trace.',
+        error: 'No application source file could be parsed from this stack trace or log message.',
         stackTrace: incident.stack_trace
       });
     }
@@ -411,7 +441,23 @@ app.get('/api/incidents/:id/code', async (req, res) => {
       headers['Authorization'] = `Bearer ${GITHUB_TOKEN}`;
     }
 
-    const ghRes = await fetch(ghApiUrl, { headers });
+    let ghRes = await fetch(ghApiUrl, { headers });
+    let resolvedRepoPath = parsed.repoPath;
+    let resolvedFileName = parsed.fileName;
+    let resolvedFuncName = parsed.functionName;
+
+    // Fallback: If the path does not exist on GitHub (e.g. legacy/mock path), fallback to simulate.routes.js or user.controller.js
+    if (!ghRes.ok && ghRes.status === 404) {
+      const fallbackPath = 'kibana-logging-demo/backend/src/routes/simulate.routes.js';
+      const fbRes = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${fallbackPath}?ref=${GITHUB_BRANCH}`, { headers });
+      if (fbRes.ok) {
+        ghRes = fbRes;
+        resolvedRepoPath = fallbackPath;
+        resolvedFileName = 'simulate.routes.js';
+        resolvedFuncName = `simulate${(incident.http_method || 'Route').toUpperCase()}`;
+        parsed.searchFunction = (incident.http_method || '').toLowerCase();
+      }
+    }
 
     if (!ghRes.ok) {
       const errText = await ghRes.text();
@@ -437,8 +483,22 @@ app.get('/api/incidents/:id/code', async (req, res) => {
     const fullContent = Buffer.from(ghData.content, 'base64').toString('utf-8');
     const allLines = fullContent.split('\n');
 
+    let targetLine = parsed.lineNumber;
+    if (parsed.searchFunction || targetLine <= 1 || targetLine > allLines.length) {
+      const search = (parsed.searchFunction || incident.http_method || '').toLowerCase();
+      const foundIdx = allLines.findIndex(l => 
+        l.toLowerCase().includes(`router.${search}`) ||
+        l.toLowerCase().includes(`simulate${search}`) ||
+        (parsed.functionName && l.includes(parsed.functionName))
+      );
+      if (foundIdx !== -1) {
+        targetLine = foundIdx + 1;
+      } else {
+        targetLine = Math.min(targetLine, allLines.length);
+      }
+    }
+
     // Context lines around error (15 lines before and after)
-    const targetLine = parsed.lineNumber;
     const startLine = Math.max(1, targetLine - 15);
     const endLine = Math.min(allLines.length, targetLine + 15);
 
@@ -456,12 +516,12 @@ app.get('/api/incidents/:id/code', async (req, res) => {
       owner: GITHUB_OWNER,
       repo: GITHUB_REPO,
       branch: GITHUB_BRANCH,
-      fileName: parsed.fileName,
-      repoPath: parsed.repoPath,
-      targetLine: parsed.lineNumber,
+      fileName: resolvedFileName,
+      repoPath: resolvedRepoPath,
+      targetLine: targetLine,
       columnNumber: parsed.columnNumber,
-      functionName: parsed.functionName,
-      githubUrl,
+      functionName: resolvedFuncName,
+      githubUrl: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/blob/${GITHUB_BRANCH}/${resolvedRepoPath}#L${targetLine}`,
       startLine,
       endLine,
       totalLines: allLines.length,
