@@ -1,5 +1,5 @@
 export const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-export const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite';
+export const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
 /**
  * Call Google Gemini REST API with model selection and fallback support
@@ -13,11 +13,10 @@ export async function callGeminiCodeReview(promptText, requestedModel) {
 
   const candidateModels = [
     requestedModel,
-    GEMINI_MODEL,
-    'gemini-3.8-flash',
+    'gemini-2.5-flash',
     'gemini-3.5-flash-lite',
-    'gemini-2.5-flash-lite',
-    'gemini-2.5-flash'
+    'gemini-3.8-flash',
+    'gemini-2.5-flash-lite'
   ].filter(Boolean);
 
   let lastError = null;
@@ -38,7 +37,7 @@ export async function callGeminiCodeReview(promptText, requestedModel) {
           ],
           generationConfig: {
             temperature: 0.2,
-            maxOutputTokens: 2500
+            maxOutputTokens: 8192
           }
         })
       });

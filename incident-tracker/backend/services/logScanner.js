@@ -280,6 +280,129 @@ export async function scanKibanaLogs(timeRange = 'now-1m') {
 }
 
 /**
+ * Fetch and assemble complete end-to-end request/response correlation log trail
+ * @param {string} correlationId
+ */
+export async function fetchCorrelationLogTrail(correlationId) {
+  if (!correlationId || correlationId === 'N/A') {
+    return {
+      trailText: 'No correlation ID associated with this incident.',
+      requestDetails: null,
+      responseDetails: null,
+      logs: []
+    };
+  }
+
+  try {
+    const query = {
+      size: 50,
+      sort: [{ '@timestamp': 'asc' }],
+      query: {
+        bool: {
+          should: [
+            { term: { 'request.id': correlationId } },
+            { term: { 'request.id.keyword': correlationId } },
+            { term: { 'correlation_id': correlationId } },
+            { term: { 'correlation_id.keyword': correlationId } },
+            { match: { 'request.id': correlationId } },
+            { match: { 'message': correlationId } }
+          ],
+          minimum_should_match: 1
+        }
+      }
+    };
+
+    const response = await fetch(`${ES_URL}/user-management-logs-*/_search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(query)
+    });
+
+    if (!response.ok) {
+      return {
+        trailText: 'Could not fetch correlated logs from Elasticsearch.',
+        requestDetails: null,
+        responseDetails: null,
+        logs: []
+      };
+    }
+
+    const data = await response.json();
+    const hits = data.hits?.hits || [];
+
+    let requestMethod = null;
+    let requestUrl = null;
+    let requestPayload = null;
+    let responseStatus = null;
+    let responseDuration = null;
+
+    const formattedEvents = hits.map((hit, idx) => {
+      const s = hit._source || {};
+      const time = s['@timestamp'] ? s['@timestamp'].split('T')[1]?.replace('Z', '') : '';
+      const level = (s['log.level'] || s.level || 'INFO').toUpperCase();
+      const msg = s.message || '';
+
+      // Extract request method and URL
+      if (!requestMethod) requestMethod = s['http.request.method'] || s.method || extractMethod(msg);
+      if (!requestUrl && (s['url.path'] || s.url || s.path)) requestUrl = s['url.path'] || s.url || s.path;
+      if (!requestUrl && msg.includes(' /api/')) {
+        const pathMatch = msg.match(/\s(\/api\/[^\s]+)/);
+        if (pathMatch) requestUrl = pathMatch[1];
+      }
+
+      // Extract request payload
+      if (!requestPayload) {
+        if (s['http.request.body']) {
+          requestPayload = typeof s['http.request.body'] === 'string' 
+            ? s['http.request.body'] 
+            : JSON.stringify(s['http.request.body'], null, 2);
+        } else if (msg.includes('payload:')) {
+          const payloadMatch = msg.match(/payload:\s*(\{.*\})/);
+          if (payloadMatch) requestPayload = payloadMatch[1];
+        }
+      }
+
+      // Extract response status and duration
+      if (!responseStatus && (s['http.response.status_code'] || s.statusCode)) {
+        responseStatus = s['http.response.status_code'] || s.statusCode;
+      }
+      if (msg.includes('status ') && !responseStatus) {
+        const statusMatch = msg.match(/status\s+(\d{3})/);
+        if (statusMatch) responseStatus = statusMatch[1];
+      }
+      if (msg.includes('in ') && msg.includes('ms') && !responseDuration) {
+        const durationMatch = msg.match(/in\s+(\d+ms|\d+\.\d+ms)/);
+        if (durationMatch) responseDuration = durationMatch[1];
+      }
+
+      return `${idx + 1}. [${time}] [${level}] ${msg}`;
+    });
+
+    return {
+      trailText: formattedEvents.length > 0 ? formattedEvents.join('\n') : 'No lifecycle logs found in cluster.',
+      requestDetails: {
+        method: requestMethod,
+        url: requestUrl,
+        payload: requestPayload
+      },
+      responseDetails: {
+        statusCode: responseStatus,
+        duration: responseDuration
+      },
+      logs: hits
+    };
+  } catch (err) {
+    console.warn('[LogScanner] fetchCorrelationLogTrail error:', err.message);
+    return {
+      trailText: `Error retrieving correlated logs: ${err.message}`,
+      requestDetails: null,
+      responseDetails: null,
+      logs: []
+    };
+  }
+}
+
+/**
  * Initialize 1-minute background cron job
  */
 export function startLogScannerCron() {

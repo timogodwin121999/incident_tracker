@@ -20,7 +20,7 @@ export function AiCodeReviewTab({
             <span>✨ Google Gemini</span>
           </span>
 
-          {/* Dynamic Model Selector: gemini-2.5-flash-lite (Default) vs Gemini 3.8 Flash */}
+          {/* Dynamic Model Selector: gemini-2.5-flash (Default) vs other Gemini models */}
           <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700/80 rounded-lg px-2.5 py-1 shadow-inner">
             <span className="text-slate-400 text-[11px] font-semibold">Model:</span>
             <select
@@ -28,11 +28,14 @@ export function AiCodeReviewTab({
               onChange={(e) => onModelChange(e.target.value)}
               className="bg-transparent text-amber-300 text-xs font-mono font-medium focus:outline-none cursor-pointer"
             >
-              <option value="gemini-2.5-flash-lite" className="bg-slate-900 text-slate-100">
-                gemini-2.5-flash-lite (Default)
+              <option value="gemini-2.5-flash" className="bg-slate-900 text-slate-100">
+                gemini-2.5-flash (Default)
+              </option>
+              <option value="gemini-3.5-flash-lite" className="bg-slate-900 text-slate-100">
+                gemini-3.5-flash-lite
               </option>
               <option value="gemini-3.8-flash" className="bg-slate-900 text-slate-100">
-                Gemini 3.8 Flash
+                gemini-3.8-flash
               </option>
             </select>
           </div>

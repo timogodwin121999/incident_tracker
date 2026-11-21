@@ -25,7 +25,7 @@ export function App() {
   const [loadingReview, setLoadingReview] = useState(false);
   const [reviewError, setReviewError] = useState(null);
   const [reviewCached, setReviewCached] = useState(false);
-  const [selectedModel, setSelectedModel] = useState('gemini-2.5-flash-lite');
+  const [selectedModel, setSelectedModel] = useState('gemini-2.5-flash');
 
   // PR Creation Modal State
   const [showPrModal, setShowPrModal] = useState(false);

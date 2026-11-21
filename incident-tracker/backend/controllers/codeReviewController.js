@@ -1,5 +1,5 @@
 import pool from '../config/db.js';
-import { parseStackTrace } from '../services/logScanner.js';
+import { parseStackTrace, fetchCorrelationLogTrail } from '../services/logScanner.js';
 import {
   GITHUB_OWNER,
   GITHUB_REPO,
@@ -169,12 +169,18 @@ export async function generateAiReview(req, res) {
     if (parsed) {
       targetFileName = parsed.fileName || parsed.repoPath;
       try {
-        const ghFile = await fetchFileFromGitHub(parsed.repoPath, GITHUB_BRANCH);
+        let ghFile = await fetchFileFromGitHub(parsed.repoPath, GITHUB_BRANCH);
+        if (!ghFile.ok && ghFile.status === 404) {
+          const fallbackPath = 'kibana-logging-demo/backend/src/routes/simulate.routes.js';
+          const fbFile = await fetchFileFromGitHub(fallbackPath, GITHUB_BRANCH);
+          if (fbFile.ok) ghFile = fbFile;
+        }
+
         if (ghFile.ok && ghFile.content) {
           const lines = ghFile.content.split('\n');
           const tLine = parsed.lineNumber;
-          const s = Math.max(0, tLine - 10);
-          const e = Math.min(lines.length, tLine + 10);
+          const s = Math.max(0, tLine - 18);
+          const e = Math.min(lines.length, tLine + 18);
           codeSnippet = lines.slice(s, e).map((l, idx) => `${s + idx + 1}: ${l}`).join('\n');
         }
       } catch (e) {
@@ -182,29 +188,90 @@ export async function generateAiReview(req, res) {
       }
     }
 
-    // Build structured prompt for Gemini
-    const prompt = `You are a Principal Software Reliability Engineer and Expert Full-Stack Developer.
-An error incident was logged in a production environment:
+    // Fetch end-to-end request/response lifecycle & correlation log trail from Elasticsearch
+    let correlationData = { trailText: 'No correlated logs found.', requestDetails: null, responseDetails: null };
+    try {
+      correlationData = await fetchCorrelationLogTrail(incident.correlation_id);
+    } catch (corrErr) {
+      console.warn('[Gemini Review] Error loading correlation trail:', corrErr.message);
+    }
 
-[INCIDENT DETAILS]
+    const logTrail = correlationData.trailText || 'No correlated lifecycle logs available.';
+    const resolvedMethod = incident.http_method || correlationData.requestDetails?.method || 'UNKNOWN';
+    const resolvedUrl = incident.url_path || correlationData.requestDetails?.url || 'N/A';
+    const resolvedPayload = correlationData.requestDetails?.payload || 'No request payload captured';
+    const resolvedStatus = incident.status_code || correlationData.responseDetails?.statusCode || 500;
+    const resolvedDuration = correlationData.responseDetails?.duration || 'N/A';
+
+    // Build structured, holistic prompt for Gemini analyzing the entire incident lifecycle
+    const prompt = `You are a Principal Software Reliability Engineer and Expert Full-Stack Developer.
+A production error incident occurred. Analyze the COMPLETE INCIDENT LIFECYCLE: the incoming client request (method, endpoint, payload), the service execution timeline, the failing application source code, the error and stack trace, and the final response returned to the client.
+
+=======================================================
+1. 📋 INCIDENT METADATA
+=======================================================
 - Incident ID: INC-${incident.id}
 - Service: ${incident.service_name || 'user-management-api'}
-- HTTP Method: ${incident.http_method || 'UNKNOWN'}
-- HTTP Status Code: ${incident.status_code || 500}
-- Error Message: ${incident.error_message || incident.message}
-- File: ${targetFileName} (Target Line: ${targetLineNumber})
+- Correlation ID: ${incident.correlation_id || 'N/A'}
+- Incident Timestamp: ${incident.date_time || 'Recent'}
+- Target Source File: ${targetFileName} (Target Line: ${targetLineNumber})
 
-[STACK TRACE]
+=======================================================
+2. 🌐 INCOMING HTTP REQUEST & CLIENT CONTEXT
+=======================================================
+- HTTP Method & Path: ${resolvedMethod} ${resolvedUrl}
+- Client Request Payload / Parameters:
+${resolvedPayload}
+
+=======================================================
+3. 📜 SERVICE EXECUTION TIMELINE (CORRELATION LOG TRAIL)
+=======================================================
+(Chronological log events emitted from request receipt to failure response)
+${logTrail}
+
+=======================================================
+4. 💥 ERROR FAILURE & OUTGOING RESPONSE
+=======================================================
+- Error Summary: ${incident.error_message || incident.message}
+- Resulting HTTP Status Code: ${resolvedStatus}
+- Response Latency: ${resolvedDuration}
+- Stack Trace:
 ${incident.stack_trace || 'No explicit stack trace available'}
 
-[CODE SNIPPET FROM GITHUB (NEAR ERROR)]
+=======================================================
+5. 💻 APPLICATION SOURCE CODE FROM GITHUB
+=======================================================
+(Near line ${targetLineNumber} in ${targetFileName})
 ${codeSnippet || 'Code snippet not directly available'}
 
-Please provide a clear, professional, and actionable code review containing:
-1. 🔍 **Root Cause Explanation**: Explain in 2-3 concise paragraphs why this error occurred.
-2. 🛠️ **Recommended Code Changes**: Exact code improvements, defensive guards, input validation, or try/catch handling needed.
-3. 💻 **Proposed Fix (Code Block)**: Provide the clean, production-ready replacement code snippet in markdown \`\`\`javascript.
-4. 🛡️ **Long-term Resilience Recommendations**: Suggestions to prevent future incidents (e.g. timeouts, rate limits, schema validation).`;
+=======================================================
+CRITICAL MANDATORY INSTRUCTIONS FOR YOUR ANALYSIS:
+=======================================================
+You MUST provide a comprehensive incident analysis and concrete, production-ready replacement code. 
+Providing ONLY high-level advice, generic tips, or conceptual suggestions WITHOUT the actual replacement code is STRICTLY FORBIDDEN.
+
+Please format your response into the following 4 structured sections:
+
+1. 🔍 **End-to-End Incident Analysis & Root Cause**:
+   - Trace the entire request lifecycle: Explain how the incoming request (${resolvedMethod} ${resolvedUrl}) with its payload arrived at the server.
+   - Detail what happened as execution moved through the controller/routes into line ${targetLineNumber}.
+   - Explain why the code failed (e.g. unhandled database exceptions, missing connection retry, lack of parameter validation, or unhandled promise rejection).
+   - Explain the impact on the client: why it received an HTTP ${resolvedStatus} error and leaked internal details or broke the user journey.
+
+2. 🛠️ **Recommended Fix Strategy**:
+   - Detail the exact defensive coding patterns required to handle this request safely (try/catch, input validation, graceful fallbacks, safe error status codes).
+
+3. 💻 **Proposed Fix (Code Block) [MANDATORY]**:
+   - Provide the complete, production-ready replacement code snippet in a markdown \`\`\`javascript code block.
+   - The code block MUST be copy-pasteable and replace the vulnerable function or handler around line ${targetLineNumber}.
+   - The code MUST:
+     * Safely process the incoming request payload (${resolvedMethod} ${resolvedUrl}).
+     * Wrap all asynchronous, database, or external network operations in a robust try/catch block.
+     * Return structured, graceful HTTP responses (e.g., 400 for invalid payload, 503 for database/service outages, 500 for unhandled internal errors) instead of crashing or leaking raw stack traces.
+     * Preserve and return the correlationId (\`${incident.correlation_id}\`) in both log messages and the response body for distributed tracing.
+
+4. 🛡️ **Long-term Resilience Recommendations**:
+   - 3-4 architectural best practices (e.g., circuit breaker, connection pooling, readiness health checks, request schema validation).`;
 
     const { text: reviewText, modelUsed } = await callGeminiCodeReview(prompt, requestedModel);
 
