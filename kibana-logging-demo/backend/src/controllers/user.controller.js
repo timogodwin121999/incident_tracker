@@ -111,7 +111,53 @@ export const userController = {
         });
       }
 
-      const users = await prisma.user.findMany({
+// [INCIDENT-FIX-START] INC-1: Automated fix suggested via Google Gemini
+// user.controller.js (Refactored getAllUsers method)
+
+async getAllUsers(req, res) {
+  const correlationId = req.headers['x-correlation-id'] || generateCorrelationId();
+  
+  try {
+    const users = await prisma.user.findMany({
+      orderBy: { createdAt: 'desc' },
+    });
+
+    logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: retrieved ${users.length} users`, correlationId);
+    logger.trace(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: ${JSON.stringify(users)}`, correlationId);
+
+    return res.status(200).json({
+      success: true,
+      data: users,
+      correlationId,
+    });
+
+  } catch (error) {
+    // Log the full internal error for SRE debugging
+    logger.error(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: Failed to retrieve users. Error: ${error.message}`, {
+      correlationId,
+      stack: error.stack,
+      code: error.code
+    });
+
+    // Determine appropriate status code based on Prisma error types
+    let statusCode = 500;
+    let errorMessage = 'Internal server error while retrieving users.';
+
+    if (error.code === 'P1001' || error.name === 'PrismaClientInitializationError') {
+      statusCode = 503; // Service Unavailable
+      errorMessage = 'Database service is currently unreachable. Please try again later.';
+    }
+
+    return res.status(statusCode).json({
+      success: false,
+      mode: 'error',
+      error: errorMessage,
+      correlationId,
+      statusCode
+    });
+  }
+}
+// [INCIDENT-FIX-END]
         orderBy: { createdAt: 'desc' },
       });
 
