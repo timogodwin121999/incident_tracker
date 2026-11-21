@@ -237,7 +237,96 @@ export const userController = {
         const conflict = await prisma.user.findUnique({
           where: { email: email.trim().toLowerCase() },
         });
-        if (conflict) {
+// [INCIDENT-FIX-START] INC-2: Automated fix suggested via Google Gemini
+/**
+ * Updates an existing user by ID with comprehensive error handling and correlation tracking.
+ * Target: user.controller.js
+ */
+async function updateUser(req, res) {
+  const correlationId = req.headers['x-correlation-id'] || req.correlationId || '2cba329b-0c3e-4f48-85b9-54a3d3e7b0e3';
+  const userIdParam = req.params.id;
+  const id = parseInt(userIdParam, 10);
+
+  if (isNaN(id)) {
+    logger.warn(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: invalid user ID format '${userIdParam}'`, correlationId);
+    return res.status(400).json({ error: 'Invalid user ID format. Must be an integer.', correlationId });
+  }
+
+  const { name, email } = req.body;
+
+  if (!name && !email) {
+    logger.warn(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: missing required update fields (name or email)`, correlationId);
+    return res.status(400).json({ error: 'Provide at least name or email to update', correlationId });
+  }
+
+  logger.trace(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: update payload ${JSON.stringify(req.body)}`, correlationId);
+
+  try {
+    // Verify user exists
+    const existingUser = await prisma.user.findUnique({ where: { id } });
+    if (!existingUser) {
+      logger.warn(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: user with ID ${id} not found`, correlationId);
+      return res.status(404).json({ error: `User with ID ${id} not found`, correlationId });
+    }
+
+    // Check email collision
+    if (email && email.trim().toLowerCase() !== existingUser.email) {
+      const conflict = await prisma.user.findUnique({
+        where: { email: email.trim().toLowerCase() },
+      });
+      if (conflict) {
+        logger.warn(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: email '${email.trim()}' is already in use`, correlationId);
+        return res.status(409).json({ error: `Email '${email.trim()}' is already in use`, correlationId });
+      }
+    }
+
+    logger.info(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: updating user ID ${id} in database`, correlationId);
+
+    const updatedUser = await prisma.user.update({
+      where: { id },
+      data: {
+        ...(name && { name: name.trim() }),
+        ...(email && { email: email.trim().toLowerCase() }),
+      },
+    });
+
+    logger.info(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: user ID ${id} updated successfully`, correlationId);
+    logger.trace(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: ${JSON.stringify(updatedUser)}`, correlationId);
+
+    return res.status(200).json({
+      message: 'User updated successfully',
+      data: updatedUser,
+      correlationId
+    });
+
+  } catch (error) {
+    // Handle Gateway Timeouts or External Service Deadlines
+    if (error.name === 'GatewayTimeoutException' || error.message?.includes('timed out') || error.code === 'P2024') {
+      logger.error(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: Gateway timeout encountered for user ID ${id}: ${error.message}`, correlationId);
+      return res.status(504).json({
+        error: 'Gateway timeout: External service or database timed out. Please try again later.',
+        correlationId
+      });
+    }
+
+    // Handle Prisma Database Connection / Operational Errors
+    if (error.code && error.code.startsWith('P')) {
+      logger.error(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: Database error [${error.code}] for user ID ${id}: ${error.message}`, correlationId);
+      return res.status(503).json({
+        error: 'Database service currently unavailable. Please try again later.',
+        correlationId
+      });
+    }
+
+    // Catch-all for unhandled internal exceptions
+    logger.error(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: Unhandled error updating user ID ${id}: ${error.stack || error.message}`, correlationId);
+    return res.status(500).json({
+      error: 'An internal server error occurred while updating the user profile.',
+      correlationId
+    });
+  }
+}
+// [INCIDENT-FIX-END]
           logger.warn(`${APP_NAME} :: ${FILE_NAME} :: updateUser :: email '${email.trim()}' is already in use`, correlationId);
           return res.status(409).json({ error: `Email '${email.trim()}' is already in use`, correlationId });
         }
