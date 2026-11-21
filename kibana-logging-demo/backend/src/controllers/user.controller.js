@@ -111,7 +111,79 @@ export const userController = {
         });
       }
 
-      const users = await prisma.user.findMany({
+// [INCIDENT-FIX-START] INC-4: Automated fix suggested via Google Gemini
+/**
+ * Simulated Post and User Retrieval Controller with Robust Error Handling
+ * File: user.controller.js
+ */
+
+const simulatePost = async (req, res, next) => {
+  const correlationId = req.headers['x-correlation-id'] || req.correlationId || '1c580e83-eba7-4599-895f-d55a76fb82ed';
+  const FILE_NAME = 'user.controller.js';
+  const APP_NAME = 'user-management-api';
+
+  try {
+    const { name, email, department, plan } = req.body;
+
+    // Validate incoming payload for POST /api/simulate/post
+    if (!name || !email) {
+      logger.warn(`${APP_NAME} :: ${FILE_NAME} :: simulatePost :: Validation failed: Missing required fields`, correlationId);
+      return res.status(400).json({
+        success: false,
+        error: 'Validation Error: "name" and "email" are required fields.',
+        correlationId,
+        statusCode: 400
+      });
+    }
+
+    logger.info(`${APP_NAME} :: ${FILE_NAME} :: simulatePost :: processing payload for: ${email}`, correlationId);
+
+    // Attempt database query/operation with defensive error handling
+    let users;
+    try {
+      users = await prisma.user.findMany({
+        orderBy: { createdAt: 'desc' },
+      });
+    } catch (dbError) {
+      // Check for Prisma connection / initialization errors
+      if (dbError.code === 'P1001' || dbError.name === 'PrismaClientInitializationError') {
+        logger.error(`${APP_NAME} :: ${FILE_NAME} :: simulatePost :: Database connection refused at 127.0.0.1:3306`, correlationId, dbError);
+        return res.status(503).json({
+          success: false,
+          error: 'Service Unavailable: Unable to reach the database server. Please try again later.',
+          correlationId,
+          statusCode: 503
+        });
+      }
+      throw dbError; // Re-throw unhandled database errors to outer catch
+    }
+
+    logger.info(`${APP_NAME} :: ${FILE_NAME} :: simulatePost :: successfully retrieved ${users.length} users during simulation`, correlationId);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Simulation post processed successfully',
+      receivedData: { name, email, department, plan },
+      data: users,
+      correlationId,
+    });
+
+  } catch (error) {
+    logger.error(`${APP_NAME} :: ${FILE_NAME} :: simulatePost :: unhandled internal error`, correlationId, error);
+    
+    return res.status(500).json({
+      success: false,
+      error: 'Internal Server Error',
+      correlationId,
+      statusCode: 500
+    });
+  }
+};
+
+module.exports = {
+  simulatePost,
+};
+// [INCIDENT-FIX-END]
         orderBy: { createdAt: 'desc' },
       });
 
