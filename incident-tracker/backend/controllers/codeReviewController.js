@@ -160,7 +160,29 @@ export async function generateAiReview(req, res) {
       });
     }
 
-    // Attempt to fetch source code snippet
+    // Attempt to fetch database schema (schema.prisma) for strict model/field adherence
+    let schemaContent = '';
+    try {
+      const schemaFile = await fetchFileFromGitHub('kibana-logging-demo/backend/prisma/schema.prisma', GITHUB_BRANCH);
+      if (schemaFile.ok && schemaFile.content) {
+        schemaContent = schemaFile.content.trim();
+      }
+    } catch (e) {
+      console.warn('[Gemini Schema Fetch Warning]:', e.message);
+    }
+
+    if (!schemaContent) {
+      schemaContent = `model User {
+  id        Int      @id @default(autoincrement())
+  name      String   @db.VarChar(255)
+  email     String   @unique @db.VarChar(255)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@map("users")
+}`;
+    }
+
+    // Attempt to fetch source code with file header and incident marker
     const parsed = parseStackTrace(incident.stack_trace, incident.service_name, incident.message);
     let codeSnippet = '';
     let targetFileName = 'Application Source';
@@ -179,9 +201,27 @@ export async function generateAiReview(req, res) {
         if (ghFile.ok && ghFile.content) {
           const lines = ghFile.content.split('\n');
           const tLine = parsed.lineNumber;
-          const s = Math.max(0, tLine - 18);
-          const e = Math.min(lines.length, tLine + 18);
-          codeSnippet = lines.slice(s, e).map((l, idx) => `${s + idx + 1}: ${l}`).join('\n');
+
+          // If the file is <= 400 lines (e.g. user.controller.js is ~330 lines), send the entire file with line numbers & error marker!
+          if (lines.length <= 400) {
+            codeSnippet = lines.map((l, idx) => {
+              const lineNum = idx + 1;
+              const marker = lineNum === tLine ? '👉 [INCIDENT ERROR LINE] ' : '   ';
+              return `${marker}${lineNum.toString().padStart(4, ' ')}: ${l}`;
+            }).join('\n');
+          } else {
+            // For large files: provide File Header (imports, constants) + context around error line
+            const headerLines = lines.slice(0, 25).map((l, idx) => `   ${(idx + 1).toString().padStart(4, ' ')}: ${l}`).join('\n');
+            const s = Math.max(25, tLine - 35);
+            const e = Math.min(lines.length, tLine + 35);
+            const contextLines = lines.slice(s, e).map((l, idx) => {
+              const lineNum = s + idx + 1;
+              const marker = lineNum === tLine ? '👉 [INCIDENT ERROR LINE] ' : '   ';
+              return `${marker}${lineNum.toString().padStart(4, ' ')}: ${l}`;
+            }).join('\n');
+
+            codeSnippet = `// --- [FILE HEADER & IMPORTS (Lines 1-25)] ---\n${headerLines}\n\n// ... [lines omitted for brevity] ...\n\n// --- [CONTEXT AROUND ERROR (Lines ${s + 1}-${e})] ---\n${contextLines}`;
+          }
         }
       } catch (e) {
         console.warn('[Gemini Code Fetch Warning]:', e.message);
@@ -203,9 +243,9 @@ export async function generateAiReview(req, res) {
     const resolvedStatus = incident.status_code || correlationData.responseDetails?.statusCode || 500;
     const resolvedDuration = correlationData.responseDetails?.duration || 'N/A';
 
-    // Build structured, holistic prompt for Gemini analyzing the entire incident lifecycle
-    const prompt = `You are a Principal Software Reliability Engineer and Expert Full-Stack Developer.
-A production error incident occurred. Analyze the COMPLETE INCIDENT LIFECYCLE: the incoming client request (method, endpoint, payload), the service execution timeline, the failing application source code, the error and stack trace, and the final response returned to the client.
+    // Build structured, holistic prompt for Gemini with deep codebase contracts and schema
+    const prompt = `You are a Principal Software Reliability Engineer and Senior Full-Stack Architect.
+A production error incident occurred. Analyze the COMPLETE INCIDENT LIFECYCLE: the incoming client request (method, endpoint, payload), the service execution timeline, the database schema, the repository architecture/contracts, the failing application source code, and the final response returned to the client.
 
 =======================================================
 1. 📋 INCIDENT METADATA
@@ -214,7 +254,7 @@ A production error incident occurred. Analyze the COMPLETE INCIDENT LIFECYCLE: t
 - Service: ${incident.service_name || 'user-management-api'}
 - Correlation ID: ${incident.correlation_id || 'N/A'}
 - Incident Timestamp: ${incident.date_time || 'Recent'}
-- Target Source File: ${targetFileName} (Target Line: ${targetLineNumber})
+- Target Source File: ${targetFileName} (Target Error Line: ${targetLineNumber})
 
 =======================================================
 2. 🌐 INCOMING HTTP REQUEST & CLIENT CONTEXT
@@ -239,16 +279,55 @@ ${logTrail}
 ${incident.stack_trace || 'No explicit stack trace available'}
 
 =======================================================
-5. 💻 APPLICATION SOURCE CODE FROM GITHUB
+5. 🗄️ DATABASE SCHEMA DEFINITION (Prisma ORM)
 =======================================================
-(Near line ${targetLineNumber} in ${targetFileName})
+(The database models and exact field names defined in prisma/schema.prisma)
+${schemaContent}
+
+=======================================================
+6. 📐 REPOSITORY CODING CONVENTIONS & CONTRACTS
+=======================================================
+- Architecture & Stack: Node.js (ES Modules, 'import/export'), Express 4, Prisma ORM, MySQL, Pino Logger.
+- Distributed Tracing Contract:
+  * 'req.correlationId' is automatically populated on all Express request objects by middleware.
+  * Always use 'req.correlationId' (or '${incident.correlation_id}'). Do not invent random ID generators.
+- Logging Contract (from src/config/logger.js):
+  * logger.info(message, correlationId)
+  * logger.warn(message, correlationId)
+  * logger.error(message, correlationId, error)  // 3rd param is the Error object containing stack trace.
+  * logger.trace(message, correlationId)
+- Controller Pattern:
+  * Controllers are exported as object literals:
+    export const userController = {
+      async methodName(req, res, next) { ... }
+    };
+- Standard API Response Payloads:
+  * Success: res.status(200).json({ success: true, data: ..., correlationId })
+  * Validation / Bad Request: res.status(400).json({ success: false, error: '...', correlationId, statusCode: 400 })
+  * Database / Service Outage: res.status(503).json({ success: false, error: '...', correlationId, statusCode: 503 })
+  * Unhandled Internal Error: res.status(500).json({ success: false, error: '...', correlationId, statusCode: 500 })
+
+=======================================================
+7. 💻 APPLICATION SOURCE CODE FROM GITHUB
+=======================================================
+(Target File: ${targetFileName} | Line with '👉 [INCIDENT ERROR LINE]' indicates the failure point)
 ${codeSnippet || 'Code snippet not directly available'}
 
 =======================================================
-CRITICAL MANDATORY INSTRUCTIONS FOR YOUR ANALYSIS:
+CRITICAL MANDATORY INSTRUCTIONS & SELF-VERIFICATION:
 =======================================================
-You MUST provide a comprehensive incident analysis and concrete, production-ready replacement code. 
-Providing ONLY high-level advice, generic tips, or conceptual suggestions WITHOUT the actual replacement code is STRICTLY FORBIDDEN.
+You MUST provide a comprehensive incident analysis and concrete, production-ready replacement code adhering to the following strict rules:
+1. STRICT SCHEMA COMPLIANCE:
+   - You MUST ONLY query or write fields that exist in the provided 'schema.prisma' (e.g. for User: 'id', 'name', 'email', 'createdAt', 'updatedAt').
+   - DO NOT hallucinate nonexistent columns (e.g. do NOT use department, plan, role, status unless explicitly present in schema.prisma).
+2. STRICT CODING CONVENTION COMPLIANCE:
+   - Use 'req.correlationId'.
+   - Use the exact logger methods: 'logger.error(message, correlationId, error)'.
+   - Match the controller syntax (object method inside 'export const userController = { ... }').
+3. COMPREHENSIVE ERROR HANDLING:
+   - Wrap all Prisma / asynchronous operations in a robust try/catch block.
+   - Intercept database connectivity/initialization failures (e.g. 'P1001' or 'PrismaClientInitializationError') and return a clean HTTP 503 Service Unavailable.
+   - Prevent raw database connection strings or internal file paths from leaking to the client.
 
 Please format your response into the following 4 structured sections:
 
@@ -259,16 +338,12 @@ Please format your response into the following 4 structured sections:
    - Explain the impact on the client: why it received an HTTP ${resolvedStatus} error and leaked internal details or broke the user journey.
 
 2. 🛠️ **Recommended Fix Strategy**:
-   - Detail the exact defensive coding patterns required to handle this request safely (try/catch, input validation, graceful fallbacks, safe error status codes).
+   - Detail the exact defensive coding patterns required to handle this request safely (try/catch, input validation against schema, graceful fallbacks, safe error status codes).
 
 3. 💻 **Proposed Fix (Code Block) [MANDATORY]**:
    - Provide the complete, production-ready replacement code snippet in a markdown \`\`\`javascript code block.
    - The code block MUST be copy-pasteable and replace the vulnerable function or handler around line ${targetLineNumber}.
-   - The code MUST:
-     * Safely process the incoming request payload (${resolvedMethod} ${resolvedUrl}).
-     * Wrap all asynchronous, database, or external network operations in a robust try/catch block.
-     * Return structured, graceful HTTP responses (e.g., 400 for invalid payload, 503 for database/service outages, 500 for unhandled internal errors) instead of crashing or leaking raw stack traces.
-     * Preserve and return the correlationId (\`${incident.correlation_id}\`) in both log messages and the response body for distributed tracing.
+   - Must be 100% compliant with the schema, logger, and controller conventions outlined above.
 
 4. 🛡️ **Long-term Resilience Recommendations**:
    - 3-4 architectural best practices (e.g., circuit breaker, connection pooling, readiness health checks, request schema validation).`;

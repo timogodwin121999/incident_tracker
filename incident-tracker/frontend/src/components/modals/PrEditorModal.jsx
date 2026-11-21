@@ -1,4 +1,5 @@
 import React from 'react';
+import GitHubDiffViewer from '../common/GitHubDiffViewer.jsx';
 
 export function PrEditorModal({
   isOpen,
@@ -27,7 +28,7 @@ export function PrEditorModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-5xl max-h-[92vh] bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-6xl max-h-[94vh] bg-slate-900 border border-slate-700/80 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Modal Header */}
@@ -150,26 +151,12 @@ export function PrEditorModal({
               />
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] font-mono">
-              <div className="rounded-xl border border-rose-900/40 bg-slate-950 overflow-hidden">
-                <div className="px-3 py-1.5 bg-rose-950/40 border-b border-rose-900/50 text-rose-300 font-semibold flex items-center justify-between">
-                  <span>Current File in Repository (Target Line #{codeData?.targetLine})</span>
-                  <span>{codeData?.fullContent?.split('\n').length || 0} lines</span>
-                </div>
-                <div className="p-3 max-h-96 overflow-y-auto leading-relaxed text-slate-300">
-                  <pre>{codeData?.fullContent}</pre>
-                </div>
-              </div>
-              <div className="rounded-xl border border-emerald-900/40 bg-slate-950 overflow-hidden">
-                <div className="px-3 py-1.5 bg-emerald-950/40 border-b border-emerald-900/50 text-emerald-300 font-semibold flex items-center justify-between">
-                  <span>Proposed Fix (To Be Committed)</span>
-                  <span>{prCode.split('\n').length} lines</span>
-                </div>
-                <div className="p-3 max-h-96 overflow-y-auto leading-relaxed text-slate-100">
-                  <pre>{prCode}</pre>
-                </div>
-              </div>
-            </div>
+            <GitHubDiffViewer
+              oldText={codeData?.fullContent || ''}
+              newText={prCode || ''}
+              fileName={codeData?.repoPath || codeData?.fileName}
+              targetLine={codeData?.targetLine}
+            />
           )}
 
           {/* PR Result / Success Banner */}
