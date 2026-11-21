@@ -6,6 +6,7 @@ services:
   # ----------------------------------------------------
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    pull_policy: if_not_present
     container_name: elasticsearch
     environment:
       - node.name=elasticsearch
@@ -38,6 +39,7 @@ services:
 
   kibana:
     image: docker.elastic.co/kibana/kibana:8.15.3
+    pull_policy: if_not_present
     container_name: kibana
     environment:
       - SERVER_NAME=kibana
@@ -59,6 +61,7 @@ services:
   # Automatic Initialization: Creates Elasticsearch Template and Kibana Data View
   elastic-kibana-setup:
     image: node:20-alpine
+    pull_policy: if_not_present
     container_name: elastic-kibana-setup
     restart: "no"
     working_dir: /app
@@ -78,6 +81,7 @@ services:
 
   mysql:
     image: mysql:8.0
+    pull_policy: if_not_present
     container_name: mysql
     environment:
       - MYSQL_ROOT_PASSWORD=rootpassword
@@ -100,6 +104,7 @@ services:
 
   filebeat:
     image: docker.elastic.co/beats/filebeat:8.15.3
+    pull_policy: if_not_present
     container_name: filebeat
     user: root
     command: ["filebeat", "-e", "--strict.perms=false"]
@@ -124,12 +129,12 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:3013:3013"
-    env_file:
-      - ./kibana-logging-demo/backend/.env
     environment:
       - PORT=3013
       - NODE_ENV=development
       - DATABASE_URL=mysql://root:rootpassword@mysql:3306/user_db
+      - LOG_LEVEL=info
+      - SERVICE_NAME=user-management-api
       - LOG_FILE_PATH=/app/logs/app.log
     volumes:
       - ./kibana-logging-demo/backend/logs:/app/logs
@@ -147,8 +152,6 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:3012:3012"
-    env_file:
-      - ./kibana-logging-demo/frontend/.env
     environment:
       - VITE_PORT=3012
       - VITE_HOST=0.0.0.0
@@ -169,8 +172,6 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:3011:3011"
-    env_file:
-      - ./incident-tracker/backend/.env
     environment:
       - PORT=3011
       - NODE_ENV=development
@@ -180,12 +181,12 @@ services:
       - DB_PASSWORD=rootpassword
       - DB_NAME=incident_tracker
       - ELASTICSEARCH_URL=http://elasticsearch:9200
-      - GITHUB_OWNER=${GITHUB_OWNER:-timogodwin121999}
-      - GITHUB_REPO=${GITHUB_REPO:-incident_tracker}
-      - GITHUB_BRANCH=${GITHUB_BRANCH:-main}
-      - GITHUB_TOKEN=${GITHUB_TOKEN:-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}
-      - GEMINI_API_KEY=${GEMINI_API_KEY:-AQ.Ab8RN6LNVbPZZIUkTGdW_opxEQnVwV0s-O-GEJ0Wkr0h_EbFnA}
-      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash-lite}
+      - GITHUB_OWNER=timogodwin121999
+      - GITHUB_REPO=incident_tracker
+      - GITHUB_BRANCH=main
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
+      - GEMINI_MODEL=gemini-2.5-flash-lite
     networks:
       - logging-net
     depends_on:
@@ -202,8 +203,6 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:3010:3010"
-    env_file:
-      - ./incident-tracker/frontend/.env
     environment:
       - VITE_PORT=3010
       - VITE_HOST=0.0.0.0

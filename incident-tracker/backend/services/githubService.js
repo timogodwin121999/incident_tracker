@@ -1,6 +1,3 @@
-import dotenv from 'dotenv';
-dotenv.config();
-
 export const GITHUB_OWNER = process.env.GITHUB_OWNER || 'timogodwin121999';
 export const GITHUB_REPO = process.env.GITHUB_REPO || 'incident_tracker';
 export const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';

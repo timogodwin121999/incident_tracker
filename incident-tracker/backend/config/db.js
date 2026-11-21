@@ -1,6 +1,4 @@
 import mysql from 'mysql2/promise';
-import dotenv from 'dotenv';
-dotenv.config();
 
 export const pool = mysql.createPool({
   host: process.env.DB_HOST || '127.0.0.1',
@@ -38,7 +36,16 @@ export async function initDb() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
     `);
 
-    // Ensure ai_review & ai_review_model columns exist
+    // Ensure log_id, url_path, ai_review & ai_review_model columns exist
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN log_id VARCHAR(128) DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+    try {
+      await connection.query(`ALTER TABLE incidents MODIFY COLUMN log_id VARCHAR(128) DEFAULT NULL;`);
+    } catch (e) { /* ignore */ }
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN url_path VARCHAR(255) DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
     try {
       await connection.query(`ALTER TABLE incidents ADD COLUMN ai_review LONGTEXT DEFAULT NULL;`);
     } catch (e) { /* column exists */ }
