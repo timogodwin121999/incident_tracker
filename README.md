@@ -117,39 +117,54 @@ The root `.env` file powers secrets and dynamic values across `docker-compose.ym
 
 ## Docker Commands
 
-Run all commands from the root directory (`d:\logs`):
+Run all commands from the root directory of the project:
 
-### 1. Start All Applications & Infrastructure
+### 1. Start Services
 ```bash
+# Start all existing containers in background (fast restart after 'docker compose down')
+docker compose up -d
+
+# Start all containers AND rebuild custom application images (use this on first run or after code changes)
 docker compose up -d --build
 ```
 
-### 2. View Status of All Services
+### 2. Stop & Restart Services
+```bash
+# Stop and remove all running containers and networks
+docker compose down
+
+# Stop containers without removing them
+docker compose stop
+
+# Resume stopped containers
+docker compose start
+
+# Restart all services (or a specific service like incident-tracker-api)
+docker compose restart
+docker compose restart incident-tracker-api
+```
+
+### 3. Check Service Status
 ```bash
 docker compose ps
 ```
 
-### 3. View Real-Time Logs
+### 4. View Real-Time Logs
 ```bash
-# View all logs
+# View aggregated stream of all logs
 docker compose logs -f
 
-# View only Incident Tracker cron scanner logs
+# View only Incident Tracker API logs
 docker compose logs -f incident-tracker-api
 
 # View only Kibana Demo API logs
 docker compose logs -f kibana-demo-api
 ```
 
-### 4. Stop All Services
+### 5. Full Reset (Wipe Databases & Caches)
+Wipes all persistent volumes, removes containers, built images, and clears builder cache for a completely clean start:
 ```bash
-docker compose down
-```
-
-### 5. Full Reset (Delete Containers, Volumes, Images & Build Cache)
-Wipes all databases, removes containers, built images, orphan containers, and clears builder cache:
-```bash
-# Stop and delete all containers, volumes, networks, and built images
+# Stop and delete all containers, volumes, networks, and images
 docker compose down -v --rmi all --remove-orphans
 
 # Clear Docker build cache
