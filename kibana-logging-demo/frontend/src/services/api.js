@@ -1,0 +1,151 @@
+/**
+ * API Client for User Management with Client-Side Correlation ID Tracking
+ */
+
+const BASE_URL = '/api/users';
+
+export function generateCorrelationId() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
+  return 'corr-' + Date.now() + '-' + Math.random().toString(36).substring(2, 9);
+}
+
+async function apiRequest(endpoint = '', options = {}) {
+  const correlationId = generateCorrelationId();
+  const url = endpoint.startsWith('/api') ? endpoint : `${BASE_URL}${endpoint}`;
+
+  const headers = {
+    'Content-Type': 'application/json',
+    'x-correlation-id': correlationId,
+    'x-request-id': correlationId,
+    ...(options.headers || {}),
+  };
+
+  const startTime = Date.now();
+  let responseData;
+  let status = 0;
+
+  try {
+    const res = await fetch(url, { ...options, headers });
+    status = res.status;
+    const text = await res.text();
+    try {
+      responseData = text ? JSON.parse(text) : {};
+    } catch {
+      responseData = { raw: text };
+    }
+
+    if (!res.ok) {
+      const errorMessage = responseData.error || responseData.message || `Request failed with status ${status}`;
+      return {
+        success: false,
+        error: errorMessage,
+        data: responseData,
+        correlationId,
+        status,
+        duration: Date.now() - startTime,
+      };
+    }
+
+    return {
+      success: true,
+      data: responseData.data || responseData,
+      correlationId,
+      status,
+      duration: Date.now() - startTime,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      error: err.message,
+      correlationId,
+      status: status || 500,
+      duration: Date.now() - startTime,
+    };
+  }
+}
+
+export const userApi = {
+  // Create user (POST /api/users)
+  createUser(userData, mode = 'correct') {
+    return apiRequest(`?mode=${mode}`, {
+      method: 'POST',
+      body: JSON.stringify(userData),
+    });
+  },
+
+  // Get all users (GET /api/users)
+  getAllUsers(mode = 'correct') {
+    return apiRequest(`?mode=${mode}`, {
+      method: 'GET',
+    });
+  },
+
+  // Get user by ID (GET /api/users/:id)
+  getUserById(id, mode = 'correct') {
+    return apiRequest(`/${id}?mode=${mode}`, {
+      method: 'GET',
+    });
+  },
+
+  // Update user (PUT /api/users/:id)
+  updateUser(id, updateData, mode = 'correct') {
+    return apiRequest(`/${id}?mode=${mode}`, {
+      method: 'PUT',
+      body: JSON.stringify(updateData),
+    });
+  },
+
+  // Delete user (DELETE /api/users/:id)
+  deleteUser(id, mode = 'correct') {
+    return apiRequest(`/${id}?mode=${mode}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // GET Simulator: GET /api/simulate/get
+  simulateCustomGet({ targetId = '', mode = 'error', scenario = 'mysql_connection_refused', errorMessage = '', statusCode = 500 } = {}) {
+    const params = new URLSearchParams({
+      mode,
+      scenario,
+      ...(targetId ? { targetId } : {}),
+      ...(errorMessage ? { message: errorMessage } : {}),
+      ...(statusCode ? { statusCode: statusCode.toString() } : {})
+    });
+    return apiRequest(`/api/simulate/get?${params.toString()}`, {
+      method: 'GET'
+    });
+  },
+
+  // POST Simulator: POST /api/simulate/post
+  simulateCustomPost({ payload, mode = 'error', scenario = 'mysql_connection_refused', errorMessage, statusCode = 500 }) {
+    return apiRequest('/api/simulate/post', {
+      method: 'POST',
+      body: JSON.stringify({ payload, mode, scenario, errorMessage, statusCode }),
+    });
+  },
+
+  // PUT Simulator: PUT /api/simulate/put/:id
+  simulateCustomPut(id, { payload, mode = 'error', scenario = 'db_deadlock_timeout', errorMessage, statusCode = 500 }) {
+    return apiRequest(`/api/simulate/put/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ payload, mode, scenario, errorMessage, statusCode }),
+    });
+  },
+
+  // DELETE Simulator: DELETE /api/simulate/delete/:id
+  simulateCustomDelete(id, { mode = 'error', scenario = 'db_deadlock_timeout', errorMessage, statusCode = 500 } = {}) {
+    const params = new URLSearchParams({
+      mode,
+      scenario,
+      ...(errorMessage ? { errorMessage } : {}),
+      ...(statusCode ? { statusCode: statusCode.toString() } : {})
+    });
+    return apiRequest(`/api/simulate/delete/${encodeURIComponent(id)}?${params.toString()}`, {
+      method: 'DELETE',
+    });
+  },
+};
+
+export default userApi;

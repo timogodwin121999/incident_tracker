@@ -1,0 +1,16 @@
+{
+  "name": "incident-tracker-api",
+  "version": "1.0.0",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^18.0.10",
+    "express": "^4.21.1",
+    "mysql2": "^3.11.4",
+    "node-cron": "^3.0.3"
+  }
+}

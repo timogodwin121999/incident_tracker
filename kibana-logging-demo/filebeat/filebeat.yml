@@ -1,0 +1,23 @@
+filebeat.inputs:
+  - type: filestream
+    id: express-app-logs
+    enabled: true
+    paths:
+      - /usr/share/filebeat/logs/*.log
+    parsers:
+      - ndjson:
+          target: ""
+          overwrite_keys: true
+          add_error_key: true
+
+setup.template.name: "user-management-logs"
+setup.template.pattern: "user-management-logs-*"
+setup.template.enabled: false
+setup.ilm.enabled: false
+
+output.elasticsearch:
+  hosts: ["http://elasticsearch:9200"]
+  index: "user-management-logs-%{+yyyy.MM.dd}"
+
+logging.level: info
+logging.to_files: false

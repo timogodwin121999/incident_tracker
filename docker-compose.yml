@@ -1,0 +1,218 @@
+name: kibana-logging-demo
+
+services:
+  # ----------------------------------------------------
+  # Infrastructure: Elasticsearch, Kibana, MySQL, Filebeat
+  # ----------------------------------------------------
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    container_name: elasticsearch
+    environment:
+      - node.name=elasticsearch
+      - cluster.name=docker-cluster
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+      - xpack.security.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - xpack.security.transport.ssl.enabled=false
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    ports:
+      - "127.0.0.1:9200:9200"
+    networks:
+      - logging-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -f http://localhost:9200/_cat/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 25s
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    container_name: kibana
+    environment:
+      - SERVER_NAME=kibana
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+    ports:
+      - "127.0.0.1:5601:5601"
+    networks:
+      - logging-net
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -I http://localhost:5601/api/status | grep -q 'HTTP/1.1 200 OK\\|HTTP/1.1 302' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  # Automatic Initialization: Creates Elasticsearch Template and Kibana Data View
+  elastic-kibana-setup:
+    image: node:20-alpine
+    container_name: elastic-kibana-setup
+    restart: "no"
+    working_dir: /app
+    volumes:
+      - ./kibana-logging-demo/scripts/setup-elastic.js:/app/setup-elastic.js:ro
+    environment:
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - KIBANA_URL=http://kibana:5601
+    command: ["node", "setup-elastic.js"]
+    networks:
+      - logging-net
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      kibana:
+        condition: service_healthy
+
+  mysql:
+    image: mysql:8.0
+    container_name: mysql
+    environment:
+      - MYSQL_ROOT_PASSWORD=rootpassword
+      - MYSQL_DATABASE=user_db
+      - MYSQL_USER=user_app
+      - MYSQL_PASSWORD=app_password
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql-init/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - logging-net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-prootpassword"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:8.15.3
+    container_name: filebeat
+    user: root
+    command: ["filebeat", "-e", "--strict.perms=false"]
+    volumes:
+      - ./kibana-logging-demo/filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - ./kibana-logging-demo/backend/logs:/usr/share/filebeat/logs:ro
+    networks:
+      - logging-net
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ----------------------------------------------------
+  # Application 1: Kibana Logging Demo (API & UI)
+  # ----------------------------------------------------
+  kibana-demo-api:
+    build:
+      context: ./kibana-logging-demo/backend
+      dockerfile: Dockerfile
+    container_name: kibana-demo-api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3013:3013"
+    env_file:
+      - ./kibana-logging-demo/backend/.env
+    environment:
+      - PORT=3013
+      - NODE_ENV=development
+      - DATABASE_URL=mysql://root:rootpassword@mysql:3306/user_db
+      - LOG_FILE_PATH=/app/logs/app.log
+    volumes:
+      - ./kibana-logging-demo/backend/logs:/app/logs
+    networks:
+      - logging-net
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  kibana-demo-ui:
+    build:
+      context: ./kibana-logging-demo/frontend
+      dockerfile: Dockerfile
+    container_name: kibana-demo-ui
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3012:3012"
+    env_file:
+      - ./kibana-logging-demo/frontend/.env
+    environment:
+      - VITE_PORT=3012
+      - VITE_HOST=0.0.0.0
+      - VITE_API_TARGET=http://kibana-demo-api:3013
+    networks:
+      - logging-net
+    depends_on:
+      - kibana-demo-api
+
+  # ----------------------------------------------------
+  # Application 2: Incident Tracker (API & UI)
+  # ----------------------------------------------------
+  incident-tracker-api:
+    build:
+      context: ./incident-tracker/backend
+      dockerfile: Dockerfile
+    container_name: incident-tracker-api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3011:3011"
+    env_file:
+      - ./incident-tracker/backend/.env
+    environment:
+      - PORT=3011
+      - NODE_ENV=development
+      - DB_HOST=mysql
+      - DB_PORT=3306
+      - DB_USER=root
+      - DB_PASSWORD=rootpassword
+      - DB_NAME=incident_tracker
+      - ELASTICSEARCH_URL=http://elasticsearch:9200
+    networks:
+      - logging-net
+    depends_on:
+      mysql:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+
+  incident-tracker-ui:
+    build:
+      context: ./incident-tracker/frontend
+      dockerfile: Dockerfile
+    container_name: incident-tracker-ui
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3010:3010"
+    env_file:
+      - ./incident-tracker/frontend/.env
+    environment:
+      - VITE_PORT=3010
+      - VITE_HOST=0.0.0.0
+      - VITE_API_TARGET=http://incident-tracker-api:3011
+    networks:
+      - logging-net
+    depends_on:
+      - incident-tracker-api
+
+volumes:
+  es_data:
+    driver: local
+  mysql_data:
+    driver: local
+
+networks:
+  logging-net:
+    driver: bridge
