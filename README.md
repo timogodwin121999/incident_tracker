@@ -20,26 +20,42 @@ git clone https://github.com/timogodwin121999/incident_tracker.git
 cd incident_tracker
 ```
 
-### 3. Configure Secrets (.env)
-Copy the template `.env.example` to create your local `.env` file:
+### 3. Configure Secrets (.env in Project Root)
+> [!IMPORTANT]
+> The `.env` file **must be created directly in the root folder** of the project (`incident_tracker/`), right next to `docker-compose.yml`. Do **not** create it inside subfolders.
+
+```text
+incident_tracker/                  <-- Root directory of project
+├── .env                           <-- Create your file here!
+├── .env.example                   <-- Template file
+├── docker-compose.yml
+├── incident-tracker/
+└── kibana-logging-demo/
+```
+
+Copy the root `.env.example` template to create your `.env`:
 ```bash
-# On Linux / macOS / PowerShell:
+# On Linux / macOS / PowerShell (inside incident_tracker directory):
 cp .env.example .env
 
 # On Windows Command Prompt:
 copy .env.example .env
 ```
 
-Open `.env` in any text editor and fill in your credentials:
+Open the newly created `.env` file in your root folder and set your credentials:
 ```env
-# GitHub Personal Access Token (Requires repo & pull request scopes)
+# 1. GitHub Personal Access Token (PAT)
+# Generate here: https://github.com/settings/tokens
+# Scopes required: "repo" (allows AI to read source files and raise automated PRs)
 GITHUB_TOKEN=ghp_yourActualGitHubTokenHere
 
-# Google Gemini API Key (From Google AI Studio)
+# 2. Google Gemini API Key
+# Generate free API key here: https://aistudio.google.com/app/apikey
 GEMINI_API_KEY=yourActualGeminiApiKeyHere
 ```
+
 > [!NOTE]
-> `.env` is ignored by Git to protect your private credentials from ever being published to GitHub.
+> `.env` is deliberately ignored by Git via `.gitignore` to safeguard your private credentials from ever being leaked or committed to GitHub.
 
 ### 4. Build and Launch All Services
 ```bash
