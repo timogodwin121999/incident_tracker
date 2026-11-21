@@ -111,7 +111,11 @@ export const userController = {
         });
       }
 
-      const users = await prisma.user.findMany({
+// [INCIDENT-FIX-START] INC-3: Automated fix suggested via Google Gemini
+const users = await prisma.user.findMany({
+    orderBy: { createdAt: 'desc' },
+  });
+// [INCIDENT-FIX-END]
         orderBy: { createdAt: 'desc' },
       });
 
