@@ -11,6 +11,53 @@ export const REAL_LIFE_ERRORS = {
     name: "MySQL Connection Refused (503)",
     statusCode: 503,
     message: "Database error: Can't reach database server at 127.0.0.1:3306. Connection refused.",
+
+// =========================================================================
+// [AI Incident Fix - INC-4]: Applied fix for GET error
+// =========================================================================
+const { PrismaClient } = require('@prisma/client');
+
+// Ensure the environment variable is present, fallback safely or throw a clear error
+const databaseUrl = process.VITE_DATABASE_URL || process.env.DATABASE_URL;
+
+if (!databaseUrl) {
+  console.error('CRITICAL: DATABASE_URL environment variable is not defined.');
+  process.exit(1);
+}
+
+const prisma = new PrismaClient({
+  datasources: {
+    db: {
+      url: databaseUrl,
+    },
+  },
+});
+
+/**
+ * Connects to the database with basic retry logic for resilience
+ * @param {number} retries - Number of connection attempts
+ * @param {number} delay - Delay in ms between attempts
+ */
+async function connectWithRetry(retries = 5, delay = 3000) {
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      await prisma.$connect();
+      console.log('Successfully connected to the database.');
+      return;
+    } catch (error) {
+      console.error(`Database connection attempt ${attempt}/${retries} failed: ${error.message}`);
+      if (attempt === retries) {
+        console.error('All database connection attempts exhausted. Shutting down.');
+        process.exit(1);
+      }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
+module.exports = { prisma, connect: connectWithRetry };
+// =========================================================================
+
     stack: `PrismaClientInitializationError: Can't reach database server at 127.0.0.1:3306\n    at async UserController.getAllUsers (user-management-api/src/controllers/user.controller.js:114:26)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`
   },
   db_deadlock_timeout: {
