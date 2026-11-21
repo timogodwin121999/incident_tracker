@@ -4,6 +4,57 @@ A complete microservices platform featuring structured logging, Elasticsearch lo
 
 ---
 
+## 🚀 Setup & Installation (New Machine / Laptop)
+
+Everything in this project is automated with Docker. Follow these quick steps to get up and running on a new machine:
+
+### 1. Prerequisites
+- **Git**: [Download Git](https://git-scm.com/)
+- **Docker**:
+  - Windows/Mac: Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) (ensure WSL2 backend is enabled on Windows).
+  - Linux: Install [Docker Engine](https://docs.docker.com/engine/install/) & Docker Compose plugin (`sudo apt install docker-ce docker-compose-plugin`).
+
+### 2. Clone the Repository
+```bash
+git clone https://github.com/timogodwin121999/incident_tracker.git
+cd incident_tracker
+```
+
+### 3. Configure Secrets (.env)
+Copy the template `.env.example` to create your local `.env` file:
+```bash
+# On Linux / macOS / PowerShell:
+cp .env.example .env
+
+# On Windows Command Prompt:
+copy .env.example .env
+```
+
+Open `.env` in any text editor and fill in your credentials:
+```env
+# GitHub Personal Access Token (Requires repo & pull request scopes)
+GITHUB_TOKEN=ghp_yourActualGitHubTokenHere
+
+# Google Gemini API Key (From Google AI Studio)
+GEMINI_API_KEY=yourActualGeminiApiKeyHere
+```
+> [!NOTE]
+> `.env` is ignored by Git to protect your private credentials from ever being published to GitHub.
+
+### 4. Build and Launch All Services
+```bash
+docker compose up -d --build
+```
+
+### 5. What Happens Automatically on First Launch
+- **Official Images Auto-Pulled**: `mysql:8.0`, `elasticsearch:8.15.3`, `kibana:8.15.3`, and `filebeat:8.15.3`.
+- **Database Self-Initialization**: `mysql-init/init.sql` automatically runs to create `user_db` and `incident_tracker` databases and their tables.
+- **Elasticsearch & Kibana Auto-Config**: The `elastic-kibana-setup` container configures log index patterns, templates, and the default Kibana Data View without any manual setup.
+- **Microservices Compile & Link**: Both backend APIs and React Vite frontends build, boot up, and join the private Docker network (`logging-net`).
+- **Incident Scanner Active**: The background 1-minute cron scanner begins monitoring for production errors immediately.
+
+---
+
 ## Architecture & Services
 
 All services run inside Docker under a unified network (`logging-net`):
@@ -37,14 +88,14 @@ Both databases reside in the single `mysql` container (credentials: `root` / `ro
 
 ---
 
-## Environment Files (.env)
+## Environment Configuration (.env)
 
-Each module maintains its own `.env` file to read ports, database URLs, and API targets:
+The root `.env` file powers secrets and dynamic values across `docker-compose.yml`:
 
-- `incident-tracker/backend/.env` — `PORT=3011`, `DB_HOST=mysql`, `DB_NAME=incident_tracker`, `ELASTICSEARCH_URL=http://elasticsearch:9200`
-- `incident-tracker/frontend/.env` — `VITE_PORT=3010`, `VITE_HOST=0.0.0.0`, `VITE_API_TARGET=http://incident-tracker-api:3011`
-- `kibana-logging-demo/backend/.env` — `PORT=3013`, `DATABASE_URL=mysql://root:rootpassword@mysql:3306/user_db`, `LOG_FILE_PATH=/app/logs/app.log`
-- `kibana-logging-demo/frontend/.env` — `VITE_PORT=3012`, `VITE_HOST=0.0.0.0`, `VITE_API_TARGET=http://kibana-demo-api:3013`
+- `GITHUB_TOKEN` — Authenticates with GitHub API to fetch source code, create branches, and raise Pull Requests with AI fixes.
+- `GEMINI_API_KEY` — Connects to Google Gemini API to perform root cause analysis and generate code fixes.
+- `GEMINI_MODEL` — Configured in `docker-compose.yml` (default: `gemini-2.5-flash`).
+- All internal network endpoints (`mysql`, `elasticsearch:9200`, `kibana:5601`) are automatically wired through Docker Compose service discovery.
 
 ---
 
