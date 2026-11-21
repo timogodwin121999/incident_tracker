@@ -113,6 +113,39 @@ export const userController = {
 
       const users = await prisma.user.findMany({
         orderBy: { createdAt: 'desc' },
+
+// =========================================================================
+// [AI Incident Fix - INC-3]: Applied fix for POST error
+// =========================================================================
+// Utility function for retrying operations upon deadlock (P2034)
+async function retryOnDeadlock(fn, retries = 3, delay = 100) {
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      // Prisma error code P2034 represents a write conflict / deadlock
+      const isDeadlock = error.code === 'P2034' || (error.message && error.message.includes('1213'));
+      
+      if (isDeadlock && attempt < retries) {
+        logger.warn(`Database deadlock detected. Retrying attempt ${attempt} of ${retries}...`);
+        await new Promise((resolve) => setTimeout(resolve, delay * attempt));
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+// Inside your controller method:
+      const users = await retryOnDeadlock(async () => {
+        return await prisma.user.findMany({
+          orderBy: { createdAt: 'desc' },
+        });
+      });
+
+      logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: retrieved ${users.length} users`, correlationId);
+// =========================================================================
+
       });
 
       logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: retrieved ${users.length} users`, correlationId);
