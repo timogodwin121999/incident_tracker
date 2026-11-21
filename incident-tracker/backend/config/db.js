@@ -1,0 +1,74 @@
+import mysql from 'mysql2/promise';
+import dotenv from 'dotenv';
+dotenv.config();
+
+export const pool = mysql.createPool({
+  host: process.env.DB_HOST || '127.0.0.1',
+  port: parseInt(process.env.DB_PORT || '3306', 10),
+  user: process.env.DB_USER || 'root',
+  password: process.env.DB_PASSWORD || 'rootpassword',
+  database: process.env.DB_NAME || 'incident_tracker',
+  waitForConnections: true,
+  connectionLimit: 10,
+  queueLimit: 0
+});
+
+export async function initDb() {
+  try {
+    const connection = await pool.getConnection();
+
+    // 1. Ensure incidents table exists
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS incidents (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        correlation_id VARCHAR(100),
+        service_name VARCHAR(100) DEFAULT 'user-management-api',
+        message TEXT,
+        error_message TEXT,
+        stack_trace LONGTEXT,
+        http_method VARCHAR(10) DEFAULT 'UNKNOWN',
+        status_code INT DEFAULT NULL,
+        date_time DATETIME DEFAULT NULL,
+        status VARCHAR(20) DEFAULT 'OPEN',
+        ai_review LONGTEXT DEFAULT NULL,
+        ai_review_model VARCHAR(50) DEFAULT NULL,
+        raw_log LONGTEXT,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_correlation_id (correlation_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+    `);
+
+    // Ensure ai_review & ai_review_model columns exist
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN ai_review LONGTEXT DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN ai_review_model VARCHAR(50) DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+
+    // 2. Ensure incident_pull_requests table exists
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS incident_pull_requests (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        incident_id INT NOT NULL,
+        pr_number INT NOT NULL,
+        pr_url VARCHAR(500) NOT NULL,
+        pr_title VARCHAR(255) NOT NULL,
+        branch_name VARCHAR(255) NOT NULL,
+        target_branch VARCHAR(100) DEFAULT 'main',
+        file_path VARCHAR(500) DEFAULT NULL,
+        status VARCHAR(50) DEFAULT 'OPEN',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_incident_id (incident_id),
+        CONSTRAINT fk_incident_pr FOREIGN KEY (incident_id) REFERENCES incidents (id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+    `);
+
+    connection.release();
+    console.log('[Database] incident_tracker.incidents & incident_pull_requests tables verified.');
+  } catch (err) {
+    console.error('[Database] Initialization error:', err.message);
+  }
+}
+
+export default pool;

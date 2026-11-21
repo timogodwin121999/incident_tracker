@@ -1,0 +1,44 @@
+import { Router } from 'express';
+import {
+  getIncidents,
+  getIncidentById,
+  updateIncidentStatus,
+  deleteIncidents,
+  triggerScan,
+  getCorrelationLogs
+} from '../controllers/incidentController.js';
+import {
+  getIncidentCode,
+  generateAiReview,
+  createPullRequest,
+  getIncidentPrs
+} from '../controllers/codeReviewController.js';
+
+const router = Router();
+
+// Health check
+router.get('/health', (req, res) => {
+  res.json({ status: 'ok', service: 'incident-tracker-api', time: new Date().toISOString() });
+});
+
+// Incidents CRUD & Scan
+router.get('/incidents', getIncidents);
+router.get('/incidents/:id', getIncidentById);
+router.patch('/incidents/:id/status', updateIncidentStatus);
+router.delete('/incidents', deleteIncidents);
+router.post('/scan', triggerScan);
+
+// Correlation Logs
+router.get('/logs/correlation/:correlationId', getCorrelationLogs);
+
+// GitHub Code Preview & Highlight
+router.get('/incidents/:id/code', getIncidentCode);
+
+// AI Code Review & Suggestions (Google Gemini)
+router.post('/incidents/:id/ai-review', generateAiReview);
+
+// Pull Requests (Raise PR & Fetch/Sync Status)
+router.post('/incidents/:id/create-pr', createPullRequest);
+router.get('/incidents/:id/prs', getIncidentPrs);
+
+export default router;
