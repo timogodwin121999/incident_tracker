@@ -82,6 +82,22 @@ export const userController = {
     }
   },
 
+
+// =========================================================================
+// [AI Incident Fix - INC-2]: Applied fix for PUT error
+// =========================================================================
+// user.controller.js (Line 84)
+const billingCity = req.body?.user?.billingAddress?.city;
+
+if (!billingCity) {
+  return res.status(400).json({
+    success: false,
+    error: 'Bad Request: Missing required nested property "billingAddress.city"',
+    correlationId: req.correlationId,
+  });
+}
+// =========================================================================
+
   // 2. Get All Users (GET /api/users)
   async getAllUsers(req, res, next) {
     const correlationId = req.correlationId;
