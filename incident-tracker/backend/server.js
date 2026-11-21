@@ -14,6 +14,10 @@ const GITHUB_REPO = process.env.GITHUB_REPO || 'incident_tracker';
 const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
 
+// Google Gemini LLM Integration
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite';
+
 // MySQL Connection to incident_tracker database
 const pool = mysql.createPool({
   host: process.env.DB_HOST || '127.0.0.1',
@@ -304,12 +308,18 @@ export async function scanKibanaLogs(timeRange = 'now-1m') {
 
 // REST API Endpoints
 
-// 1. Get incidents list
+// 1. Get incidents list (enriched with pr_count)
 app.get('/api/incidents', async (req, res) => {
   try {
-    const [rows] = await pool.query('SELECT * FROM incidents ORDER BY date_time DESC');
+    const [rows] = await pool.query(`
+      SELECT i.*, 
+        (SELECT COUNT(*) FROM incident_pull_requests pr WHERE pr.incident_id = i.id) AS pr_count
+      FROM incidents i 
+      ORDER BY i.date_time DESC
+    `);
     const enriched = rows.map(r => ({
       ...r,
+      pr_count: Number(r.pr_count) || 0,
       http_method: r.http_method || extractMethod(r.message) || extractMethod(r.raw_log) || 'UNKNOWN'
     }));
     res.json({ success: true, count: enriched.length, incidents: enriched });
@@ -534,11 +544,388 @@ app.get('/api/incidents/:id/code', async (req, res) => {
   }
 });
 
+// Helper: Call Google Gemini REST API (supports dynamic model selection)
+async function callGeminiCodeReview(promptText, requestedModel) {
+  if (!GEMINI_API_KEY) {
+    throw new Error('GEMINI_API_KEY is not configured in backend environment.');
+  }
+
+  // Model fallback chain: try requested model first, then fallbacks
+  const candidateModels = Array.from(new Set([
+    requestedModel,
+    GEMINI_MODEL,
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-2.5-flash-lite',
+    'gemini-2.5-flash'
+  ])).filter(Boolean);
+  let lastError = null;
+
+  for (const model of candidateModels) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`;
+      
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: promptText
+                }
+              ]
+            }
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 2048
+          }
+        })
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        const reviewText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (reviewText) {
+          return { review: reviewText, modelUsed: model };
+        }
+      } else {
+        const errBody = await response.text();
+        lastError = new Error(`Gemini API (${model}) returned ${response.status}: ${errBody}`);
+      }
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('Failed to call Gemini API candidates.');
+}
+
+// 7. AI Code Review & Suggestions powered by Google Gemini (gemini-2.5-flash-lite & Gemini 3.8 Flash)
+app.post('/api/incidents/:id/ai-review', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const force = req.query.force === 'true' || req.body?.force === true;
+    const requestedModel = req.body?.model || req.query?.model || GEMINI_MODEL;
+
+    const [rows] = await pool.query('SELECT * FROM incidents WHERE id = ? LIMIT 1', [id]);
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Incident not found' });
+    }
+
+    const incident = rows[0];
+
+    // Return cached review if available to conserve API quota (unless force regeneration requested)
+    if (!force && incident.ai_review) {
+      return res.json({
+        success: true,
+        cached: true,
+        model: requestedModel || GEMINI_MODEL,
+        review: incident.ai_review
+      });
+    }
+
+    // Extract file context if available from GitHub
+    let codeContext = 'Source code context could not be loaded from repository.';
+    try {
+      const parsed = parseStackTrace(incident.stack_trace, incident.service_name, incident.message);
+      if (parsed) {
+        const ghApiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${parsed.repoPath}?ref=${GITHUB_BRANCH}`;
+        const ghHeaders = { 'User-Agent': 'incident-tracker-app', 'Accept': 'application/vnd.github.v3+json' };
+        if (GITHUB_TOKEN) ghHeaders['Authorization'] = `Bearer ${GITHUB_TOKEN}`;
+        const ghRes = await fetch(ghApiUrl, { headers: ghHeaders });
+        if (ghRes.ok) {
+          const ghData = await ghRes.json();
+          if (ghData.content) {
+            const fullContent = Buffer.from(ghData.content, 'base64').toString('utf-8');
+            const lines = fullContent.split('\n');
+            const start = Math.max(0, parsed.lineNumber - 15);
+            const end = Math.min(lines.length, parsed.lineNumber + 15);
+            codeContext = `File: ${parsed.repoPath} (around line ${parsed.lineNumber}):\n` + lines.slice(start, end).map((l, i) => `${start + i + 1}: ${l}`).join('\n');
+          }
+        }
+      }
+    } catch (codeErr) {
+      console.warn('[AI Review] Could not load GitHub code context:', codeErr.message);
+    }
+
+    const prompt = `You are a Principal Software Engineer and Site Reliability Engineer performing an automated Code Review & Fix Recommendation for an incident.
+
+### Incident Details:
+- Service: ${incident.service_name || 'user-management-api'}
+- HTTP Method: ${incident.http_method || 'UNKNOWN'}
+- URL / Path: ${incident.url_path || 'N/A'}
+- Error Message: ${incident.error_message || incident.message}
+- Date / Time: ${incident.date_time || 'N/A'}
+
+### Stack Trace:
+\`\`\`
+${incident.stack_trace || incident.message}
+\`\`\`
+
+### Source Code Context:
+\`\`\`javascript
+${codeContext}
+\`\`\`
+
+Please provide a structured, professional, and practical Code Review with actionable code changes:
+1. **🔍 Root Cause Explanation**: Explain concisely why this error happened at runtime.
+2. **🛠️ Recommended Code Changes**: Provide the exact before-and-after code snippet or replacement code needed to fix the issue.
+3. **🛡️ Best Practices & Resilience**: 2-3 specific improvements (such as input validation, database connection pooling/retries, timeout handling, or defensive null checks).
+
+Keep the review clear, helpful, and formatted in clean GitHub-flavored markdown.`;
+
+    const { review, modelUsed } = await callGeminiCodeReview(prompt, requestedModel);
+
+    // Save to MySQL so subsequent views never re-query Gemini API
+    await pool.query('UPDATE incidents SET ai_review = ? WHERE id = ?', [review, id]);
+
+    res.json({
+      success: true,
+      cached: false,
+      model: modelUsed,
+      review
+    });
+  } catch (err) {
+    console.error('[Gemini AI Review Error]:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 8. Raise a GitHub Pull Request with the suggested/edited code fix
+app.post('/api/incidents/:id/create-pr', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { filePath, fileContent, branchName, prTitle, prDescription } = req.body;
+
+    if (!filePath || !fileContent) {
+      return res.status(400).json({ success: false, error: 'filePath and fileContent are required.' });
+    }
+
+    if (!GITHUB_TOKEN) {
+      return res.status(400).json({ success: false, error: 'GITHUB_TOKEN is not configured.' });
+    }
+
+    const [rows] = await pool.query('SELECT * FROM incidents WHERE id = ? LIMIT 1', [id]);
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Incident not found' });
+    }
+    const incident = rows[0];
+
+    const ghHeaders = {
+      'Authorization': `Bearer ${GITHUB_TOKEN}`,
+      'User-Agent': 'incident-tracker-app',
+      'Accept': 'application/vnd.github.v3+json'
+    };
+
+    // 1. Get SHA of base branch (e.g. main)
+    const baseRefRes = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/git/ref/heads/${GITHUB_BRANCH}`, {
+      headers: ghHeaders
+    });
+    if (!baseRefRes.ok) {
+      const errText = await baseRefRes.text();
+      return res.status(500).json({ success: false, error: `Failed to fetch base branch ref: ${errText}` });
+    }
+    const baseRefData = await baseRefRes.json();
+    const baseSha = baseRefData.object.sha;
+
+    // 2. Determine target branch name
+    const timestamp = Date.now().toString().slice(-6);
+    const targetBranch = (branchName || `fix/inc-${incident.id}-${timestamp}`).trim().replace(/[^a-zA-Z0-9_\-\/]/g, '-');
+
+    // 3. Create the new branch from base branch
+    const createBranchRes = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/git/refs`, {
+      method: 'POST',
+      headers: ghHeaders,
+      body: JSON.stringify({
+        ref: `refs/heads/${targetBranch}`,
+        sha: baseSha
+      })
+    });
+
+    if (!createBranchRes.ok && createBranchRes.status !== 422) {
+      const errText = await createBranchRes.text();
+      return res.status(500).json({ success: false, error: `Failed to create branch ${targetBranch}: ${errText}` });
+    }
+
+    // 4. Get current file SHA in target branch (needed to update file in GitHub API)
+    const fileRes = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${filePath}?ref=${targetBranch}`, {
+      headers: ghHeaders
+    });
+    let fileSha = undefined;
+    if (fileRes.ok) {
+      const fileData = await fileRes.json();
+      fileSha = fileData.sha;
+      if (fileData.content) {
+        const existingContent = Buffer.from(fileData.content, 'base64').toString('utf-8');
+        if (existingContent.trim() === fileContent.trim()) {
+          return res.status(400).json({
+            success: false,
+            error: 'No code changes detected. The submitted code is identical to the existing file in the repository (PR would show 0 files changed). Please apply the AI suggestion or make edits before raising the PR.'
+          });
+        }
+      }
+    }
+
+    // 5. Commit updated file content to the new branch
+    const commitMsg = prTitle ? `fix: ${prTitle}` : `fix(inc-${incident.id}): resolve ${incident.message?.slice(0, 50) || 'error'}`;
+    const updateFileRes = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${filePath}`, {
+      method: 'PUT',
+      headers: ghHeaders,
+      body: JSON.stringify({
+        message: commitMsg,
+        content: Buffer.from(fileContent, 'utf-8').toString('base64'),
+        branch: targetBranch,
+        ...(fileSha ? { sha: fileSha } : {})
+      })
+    });
+
+    if (!updateFileRes.ok) {
+      const errText = await updateFileRes.text();
+      return res.status(500).json({ success: false, error: `Failed to commit file ${filePath} to branch ${targetBranch}: ${errText}` });
+    }
+
+    // 6. Create the Pull Request
+    const finalPrTitle = prTitle || `Fix: [INC-${incident.id}] Resolve ${incident.message?.slice(0, 50) || 'Runtime Error'}`;
+    const finalPrBody = prDescription || `## Incident Fix: INC-${incident.id}
+
+### 📋 Overview
+- **Incident ID:** INC-${incident.id}
+- **Service:** \`${incident.service_name || 'user-management-api'}\`
+- **Method:** \`${incident.http_method || 'N/A'}\`
+- **Error:** ${incident.message || 'N/A'}
+
+### 🛠️ Changes Applied
+Automated fix proposed via Incident Tracker AI Code Review and edited by the engineer.
+
+*Created via Incident Tracker AI Agent.*`;
+
+    const prRes = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/pulls`, {
+      method: 'POST',
+      headers: ghHeaders,
+      body: JSON.stringify({
+        title: finalPrTitle,
+        head: targetBranch,
+        base: GITHUB_BRANCH,
+        body: finalPrBody
+      })
+    });
+
+    if (!prRes.ok) {
+      const errText = await prRes.text();
+      return res.status(500).json({ success: false, error: `Failed to create Pull Request: ${errText}` });
+    }
+
+    const prData = await prRes.json();
+
+    // 7. Store the created PR in incident_pull_requests table
+    try {
+      await pool.query(`
+        INSERT INTO incident_pull_requests 
+        (incident_id, pr_number, pr_url, pr_title, branch_name, target_branch, file_path, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `, [
+        incident.id,
+        prData.number,
+        prData.html_url,
+        finalPrTitle,
+        targetBranch,
+        GITHUB_BRANCH,
+        filePath,
+        'OPEN'
+      ]);
+      console.log(`[Pull Request] PR #${prData.number} stored in incident_pull_requests for incident #${incident.id}`);
+    } catch (dbPrErr) {
+      console.warn('[Pull Request DB Insert Warning]:', dbPrErr.message);
+    }
+
+    res.json({
+      success: true,
+      prNumber: prData.number,
+      prUrl: prData.html_url,
+      branch: targetBranch,
+      title: prData.title,
+      filePath,
+      incidentId: incident.id
+    });
+  } catch (err) {
+    console.error('[Create PR Error]:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 9. Fetch all Pull Requests raised for an Incident (with GitHub live status sync & DB update)
+app.get('/api/incidents/:id/prs', async (req, res) => {
+  try {
+    const { id } = req.params;
+    const shouldSync = req.query.sync === 'true';
+
+    const [rows] = await pool.query(
+      'SELECT * FROM incident_pull_requests WHERE incident_id = ? ORDER BY created_at DESC',
+      [id]
+    );
+
+    // If sync requested, query GitHub API for current state (OPEN, MERGED, CLOSED) and update DB
+    let updatedCount = 0;
+    if (shouldSync && rows.length > 0) {
+      const ghHeaders = {
+        'User-Agent': 'incident-tracker-app',
+        'Accept': 'application/vnd.github.v3+json'
+      };
+      if (GITHUB_TOKEN) ghHeaders['Authorization'] = `Bearer ${GITHUB_TOKEN}`;
+
+      for (const pr of rows) {
+        try {
+          const ghRes = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/pulls/${pr.pr_number}`, {
+            headers: ghHeaders
+          });
+          if (ghRes.ok) {
+            const ghPr = await ghRes.json();
+            let liveStatus = 'OPEN';
+            if (ghPr.merged_at || ghPr.merged) {
+              liveStatus = 'MERGED';
+            } else if (ghPr.state === 'closed') {
+              liveStatus = 'CLOSED';
+            } else if (ghPr.state === 'open') {
+              liveStatus = 'OPEN';
+            }
+
+            if (pr.status !== liveStatus) {
+              await pool.query(
+                'UPDATE incident_pull_requests SET status = ? WHERE id = ?',
+                [liveStatus, pr.id]
+              );
+              pr.status = liveStatus;
+              updatedCount++;
+            }
+          }
+        } catch (syncErr) {
+          console.warn(`[PR Status Sync Warning] PR #${pr.pr_number}:`, syncErr.message);
+        }
+      }
+    }
+
+    res.json({
+      success: true,
+      count: rows.length,
+      synced: shouldSync,
+      updatedCount,
+      pullRequests: rows
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', service: 'incident-tracker-api', port: PORT, database: 'incident_tracker' });
 });
 
-// Ensure table exists in database
+// Ensure tables exist in database
 async function initDb() {
   try {
     await pool.query(`
@@ -555,14 +942,41 @@ async function initDb() {
         status_code INT DEFAULT NULL,
         date_time DATETIME DEFAULT NULL,
         status VARCHAR(20) DEFAULT 'OPEN',
+        ai_review LONGTEXT DEFAULT NULL,
         raw_log LONGTEXT,
         created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_correlation_id (correlation_id)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
-    console.log('[Database] incident_tracker.incidents table verified.');
+
+    // Ensure ai_review column exists in case table was created earlier
+    try {
+      await pool.query('ALTER TABLE incidents ADD COLUMN ai_review LONGTEXT DEFAULT NULL');
+    } catch (e) {
+      // Column already exists
+    }
+
+    // Ensure incident_pull_requests table exists with PK and FK
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS incident_pull_requests (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        incident_id INT NOT NULL,
+        pr_number INT NOT NULL,
+        pr_url VARCHAR(500) NOT NULL,
+        pr_title VARCHAR(255) NOT NULL,
+        branch_name VARCHAR(255) NOT NULL,
+        target_branch VARCHAR(100) DEFAULT 'main',
+        file_path VARCHAR(500) DEFAULT NULL,
+        status VARCHAR(50) DEFAULT 'OPEN',
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_incident_id (incident_id),
+        CONSTRAINT fk_incident_pr FOREIGN KEY (incident_id) REFERENCES incidents (id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
+    console.log('[Database] incident_tracker.incidents & incident_pull_requests tables verified.');
   } catch (err) {
-    console.error('[Database] Error verifying incidents table:', err.message);
+    console.error('[Database] Error verifying database tables:', err.message);
   }
 }
 

@@ -26,7 +26,23 @@ CREATE TABLE IF NOT EXISTS `incidents` (
   `status_code` INT DEFAULT NULL,
   `date_time` DATETIME DEFAULT NULL,
   `status` VARCHAR(20) DEFAULT 'OPEN',
+  `ai_review` LONGTEXT DEFAULT NULL,
   `raw_log` LONGTEXT,
   `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
   INDEX `idx_correlation_id` (`correlation_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `incident_pull_requests` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `incident_id` INT NOT NULL,
+  `pr_number` INT NOT NULL,
+  `pr_url` VARCHAR(500) NOT NULL,
+  `pr_title` VARCHAR(255) NOT NULL,
+  `branch_name` VARCHAR(255) NOT NULL,
+  `target_branch` VARCHAR(100) DEFAULT 'main',
+  `file_path` VARCHAR(500) DEFAULT NULL,
+  `status` VARCHAR(50) DEFAULT 'OPEN',
+  `created_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_incident_id` (`incident_id`),
+  CONSTRAINT `fk_incident_pr` FOREIGN KEY (`incident_id`) REFERENCES `incidents` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

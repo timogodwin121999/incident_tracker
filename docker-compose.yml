@@ -184,6 +184,8 @@ services:
       - GITHUB_REPO=${GITHUB_REPO:-incident_tracker}
       - GITHUB_BRANCH=${GITHUB_BRANCH:-main}
       - GITHUB_TOKEN=${GITHUB_TOKEN:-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}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-AQ.Ab8RN6LNVbPZZIUkTGdW_opxEQnVwV0s-O-GEJ0Wkr0h_EbFnA}
+      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.5-flash-lite}
     networks:
       - logging-net
     depends_on:
