@@ -5,9 +5,12 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [activeIncident, setActiveIncident] = useState(null); // Dialog box state
-  const [modalTab, setModalTab] = useState('details'); // 'details' | 'correlation_logs'
+  const [modalTab, setModalTab] = useState('details'); // 'details' | 'correlation_logs' | 'github_code'
   const [correlationLogs, setCorrelationLogs] = useState([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [codeData, setCodeData] = useState(null);
+  const [loadingCode, setLoadingCode] = useState(false);
+  const [showFullCode, setShowFullCode] = useState(false);
   const [expandedLogId, setExpandedLogId] = useState(null);
   const [copiedKey, setCopiedKey] = useState(null);
   const [filter, setFilter] = useState('ALL');
@@ -48,6 +51,26 @@ export default function App() {
       })
       .catch(err => console.error('Error fetching correlation logs:', err))
       .finally(() => setLoadingLogs(false));
+  }, [activeIncident]);
+
+  // When activeIncident changes, also fetch GitHub code preview
+  useEffect(() => {
+    if (!activeIncident) {
+      setCodeData(null);
+      setShowFullCode(false);
+      return;
+    }
+    setLoadingCode(true);
+    fetch(`/api/incidents/${activeIncident.id}/code`)
+      .then(res => res.json())
+      .then(data => {
+        setCodeData(data);
+      })
+      .catch(err => {
+        console.error('Error fetching GitHub code preview:', err);
+        setCodeData({ success: false, error: err.message });
+      })
+      .finally(() => setLoadingCode(false));
   }, [activeIncident]);
 
   const handleScanNow = async () => {
@@ -377,6 +400,23 @@ export default function App() {
                     {loadingLogs ? '...' : correlationLogs.length}
                   </span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setModalTab('github_code')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 ${
+                    modalTab === 'github_code'
+                      ? 'bg-purple-600 text-white shadow-md'
+                      : 'bg-slate-800/60 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+                  }`}
+                >
+                  <span>💻 GitHub Source Code</span>
+                  {loadingCode && <span className="w-1.5 h-1.5 rounded-full bg-purple-300 animate-ping"></span>}
+                  {codeData?.success && (
+                    <span className="px-1.5 py-0.2 rounded bg-black/40 text-[10px] font-mono text-purple-200">
+                      :{codeData.targetLine}
+                    </span>
+                  )}
+                </button>
               </div>
             </div>
 
@@ -463,7 +503,20 @@ export default function App() {
                   {/* Stack Trace (if present) */}
                   {activeIncident.stack_trace && (
                     <div>
-                      <div className="text-slate-400 font-semibold mb-1 font-mono">Stack Trace:</div>
+                      <div className="flex items-center justify-between mb-1 font-mono">
+                        <div className="text-slate-400 font-semibold">Stack Trace:</div>
+                        {codeData?.githubUrl && (
+                          <a
+                            href={codeData.githubUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] text-purple-400 hover:text-purple-300 bg-purple-950/60 border border-purple-800/60 px-2 py-0.5 rounded transition"
+                          >
+                            <span>Open Line {codeData.targetLine} on GitHub</span>
+                            <span>↗</span>
+                          </a>
+                        )}
+                      </div>
                       <pre className="p-3 bg-slate-950 text-rose-300/90 font-mono text-[11px] rounded-xl border border-slate-800 overflow-x-auto max-h-40 leading-relaxed whitespace-pre-wrap">
                         {activeIncident.stack_trace}
                       </pre>
@@ -569,6 +622,123 @@ export default function App() {
                           )}
                         </div>
                       ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 3: GitHub Source Code Viewer */}
+              {modalTab === 'github_code' && (
+                <div className="space-y-4">
+                  {loadingCode ? (
+                    <div className="py-16 text-center text-slate-400">
+                      <div className="text-xl mb-2 animate-bounce">⏳</div>
+                      <div>Fetching code snippet from GitHub repository...</div>
+                    </div>
+                  ) : !codeData?.success ? (
+                    <div className="bg-slate-900 border border-slate-800 p-6 rounded-xl text-center space-y-3">
+                      <div className="text-rose-400 font-semibold text-sm">
+                        {codeData?.error || 'Unable to retrieve source code from GitHub'}
+                      </div>
+                      <p className="text-slate-400 text-xs max-w-md mx-auto">
+                        {codeData?.parsed 
+                          ? `Extracted file: ${codeData.parsed.repoPath} (Line ${codeData.parsed.lineNumber}). It may not exist in the remote branch.`
+                          : 'The stack trace did not reference a known application file or service.'}
+                      </p>
+                      {codeData?.githubUrl && (
+                        <a
+                          href={codeData.githubUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-block mt-2 px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs border border-slate-700"
+                        >
+                          Open on GitHub ↗
+                        </a>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      {/* File Path & GitHub Info Bar */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-950/80 border border-slate-800 rounded-xl">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-purple-400 font-mono text-xs font-semibold">
+                            📁 {codeData.repoPath}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[10px] font-mono border border-rose-500/30">
+                            Line {codeData.targetLine}
+                          </span>
+                          {codeData.functionName && codeData.functionName !== 'anonymous' && (
+                            <span className="text-slate-400 text-xs font-mono">
+                              fn: <strong className="text-slate-200">{codeData.functionName}()</strong>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setShowFullCode(!showFullCode)}
+                            className="px-2.5 py-1 text-[11px] rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition"
+                          >
+                            {showFullCode ? 'Show Context (±15 lines)' : 'Show Full File'}
+                          </button>
+                          <a
+                            href={codeData.githubUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded bg-purple-600 hover:bg-purple-500 text-white text-xs font-medium shadow transition"
+                          >
+                            <span>Open on GitHub</span>
+                            <span>↗</span>
+                          </a>
+                        </div>
+                      </div>
+
+                      {/* Code Snippet Viewer */}
+                      <div className="bg-slate-950 rounded-xl border border-slate-800 overflow-hidden font-mono text-xs shadow-inner">
+                        <div className="px-4 py-2 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between text-slate-400 text-[11px]">
+                          <span>
+                            Showing {showFullCode ? `all ${codeData.totalLines} lines` : `lines ${codeData.startLine} to ${codeData.endLine}`}
+                          </span>
+                          <span className="text-rose-400 font-medium">● Error thrown on line {codeData.targetLine}</span>
+                        </div>
+
+                        <div className="overflow-x-auto max-h-[440px] p-2">
+                          <table className="w-full border-collapse">
+                            <tbody>
+                              {(showFullCode 
+                                ? codeData.fullContent.split('\n').map((code, idx) => ({
+                                    lineNumber: idx + 1,
+                                    code,
+                                    isErrorLine: (idx + 1) === codeData.targetLine
+                                  }))
+                                : codeData.lines
+                              ).map((line) => (
+                                <tr
+                                  key={line.lineNumber}
+                                  className={`transition ${
+                                    line.isErrorLine
+                                      ? 'bg-rose-950/80 border-l-4 border-rose-500 text-rose-200'
+                                      : 'hover:bg-slate-900/60 text-slate-300'
+                                  }`}
+                                >
+                                  <td className="py-0.5 px-3 select-none text-right font-mono text-[11px] text-slate-600 w-12 border-r border-slate-900">
+                                    {line.lineNumber}
+                                  </td>
+                                  <td className="py-0.5 px-4 whitespace-pre font-mono text-[11px]">
+                                    {line.isErrorLine && (
+                                      <span className="inline-block mr-2 px-1.5 py-0.2 rounded bg-rose-600 text-white text-[10px] font-bold">
+                                        ERROR
+                                      </span>
+                                    )}
+                                    <span>{line.code || ' '}</span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>

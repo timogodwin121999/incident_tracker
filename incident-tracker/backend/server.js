@@ -8,6 +8,12 @@ import cron from 'node-cron';
 const PORT = parseInt(process.env.PORT, 10) || 3011;
 const ES_URL = process.env.ELASTICSEARCH_URL || 'http://localhost:9200';
 
+// GitHub Integration
+const GITHUB_OWNER = process.env.GITHUB_OWNER || 'timogodwin121999';
+const GITHUB_REPO = process.env.GITHUB_REPO || 'incident_tracker';
+const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';
+const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
+
 // MySQL Connection to incident_tracker database
 const pool = mysql.createPool({
   host: process.env.DB_HOST || '127.0.0.1',
@@ -35,6 +41,51 @@ function extractMethod(str) {
   if (!str) return null;
   const match = str.match(/\b(GET|POST|PUT|DELETE|PATCH)\b/i);
   return match ? match[1].toUpperCase() : null;
+}
+
+// Parser for stack traces to pinpoint the exact file and line in the GitHub repository
+export function parseStackTrace(stackTrace, serviceName = 'user-management-api') {
+  if (!stackTrace) return null;
+  const cleaned = stackTrace.replace(/\\n/g, '\n');
+  const lines = cleaned.split('\n');
+
+  for (const line of lines) {
+    if (!line.includes('at ')) continue;
+    if (line.includes('node:internal') || line.includes('node_modules') || line.includes('express/lib') || line.includes('mysql2/lib')) continue;
+
+    // Matches: at [func] (path:line:col) or at path:line:col
+    const match = line.match(/(?:at\s+(?:async\s+)?([^\s(]+)?\s*\(?|^\s*)(?:file:\/\/)?([^:()]+):(\d+):?(\d+)?\)?/);
+    if (match) {
+      const funcName = match[1] || 'anonymous';
+      let rawPath = match[2].trim().replace(/\\/g, '/');
+      const lineNum = parseInt(match[3], 10);
+      const colNum = match[4] ? parseInt(match[4], 10) : null;
+
+      // Map container / service path to GitHub repository relative path
+      let repoPath = rawPath;
+      if (repoPath.startsWith('user-management-api/')) {
+        repoPath = 'kibana-logging-demo/backend/' + repoPath.replace(/^user-management-api\//, '');
+      } else if (repoPath.startsWith('/app/')) {
+        repoPath = (serviceName === 'incident-tracker-api' ? 'incident-tracker/backend/' : 'kibana-logging-demo/backend/') + repoPath.replace(/^\/app\//, '');
+      } else if (repoPath.includes('kibana-logging-demo/')) {
+        repoPath = repoPath.slice(repoPath.indexOf('kibana-logging-demo/'));
+      } else if (repoPath.includes('incident-tracker/')) {
+        repoPath = repoPath.slice(repoPath.indexOf('incident-tracker/'));
+      } else if (repoPath.startsWith('src/')) {
+        repoPath = 'kibana-logging-demo/backend/' + repoPath;
+      }
+
+      return {
+        functionName: funcName,
+        rawPath,
+        repoPath,
+        lineNumber: lineNum,
+        columnNumber: colNum,
+        fileName: repoPath.split('/').pop()
+      };
+    }
+  }
+  return null;
 }
 
 // Core scan function: Fetches error logs strictly from the past 1 minute
@@ -325,6 +376,100 @@ app.get('/api/logs/correlation/:correlationId', async (req, res) => {
     res.json({ success: true, count: logs.length, logs });
   } catch (err) {
     console.error('Error fetching correlation logs:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 6. Fetch GitHub Source Code for an Incident with target line highlight
+app.get('/api/incidents/:id/code', async (req, res) => {
+  try {
+    const [rows] = await pool.query('SELECT * FROM incidents WHERE id = ? LIMIT 1', [req.params.id]);
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Incident not found' });
+    }
+
+    const incident = rows[0];
+    const parsed = parseStackTrace(incident.stack_trace, incident.service_name);
+
+    if (!parsed) {
+      return res.json({
+        success: false,
+        error: 'No application source file could be parsed from this stack trace.',
+        stackTrace: incident.stack_trace
+      });
+    }
+
+    const githubUrl = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/blob/${GITHUB_BRANCH}/${parsed.repoPath}#L${parsed.lineNumber}`;
+
+    // Call GitHub REST API
+    const ghApiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${parsed.repoPath}?ref=${GITHUB_BRANCH}`;
+    const headers = {
+      'User-Agent': 'incident-tracker-app',
+      'Accept': 'application/vnd.github.v3+json'
+    };
+    if (GITHUB_TOKEN) {
+      headers['Authorization'] = `Bearer ${GITHUB_TOKEN}`;
+    }
+
+    const ghRes = await fetch(ghApiUrl, { headers });
+
+    if (!ghRes.ok) {
+      const errText = await ghRes.text();
+      return res.json({
+        success: false,
+        error: `GitHub API returned ${ghRes.status} for file: ${parsed.repoPath}`,
+        parsed,
+        githubUrl,
+        details: errText
+      });
+    }
+
+    const ghData = await ghRes.json();
+    if (!ghData.content) {
+      return res.json({
+        success: false,
+        error: 'File content not returned by GitHub API',
+        parsed,
+        githubUrl
+      });
+    }
+
+    const fullContent = Buffer.from(ghData.content, 'base64').toString('utf-8');
+    const allLines = fullContent.split('\n');
+
+    // Context lines around error (15 lines before and after)
+    const targetLine = parsed.lineNumber;
+    const startLine = Math.max(1, targetLine - 15);
+    const endLine = Math.min(allLines.length, targetLine + 15);
+
+    const snippetLines = [];
+    for (let i = startLine - 1; i < endLine; i++) {
+      snippetLines.push({
+        lineNumber: i + 1,
+        code: allLines[i],
+        isErrorLine: (i + 1) === targetLine
+      });
+    }
+
+    return res.json({
+      success: true,
+      owner: GITHUB_OWNER,
+      repo: GITHUB_REPO,
+      branch: GITHUB_BRANCH,
+      fileName: parsed.fileName,
+      repoPath: parsed.repoPath,
+      targetLine: parsed.lineNumber,
+      columnNumber: parsed.columnNumber,
+      functionName: parsed.functionName,
+      githubUrl,
+      startLine,
+      endLine,
+      totalLines: allLines.length,
+      lines: snippetLines,
+      fullContent
+    });
+  } catch (err) {
+    console.error('[GitHub API] Error fetching code:', err);
     res.status(500).json({ success: false, error: err.message });
   }
 });
