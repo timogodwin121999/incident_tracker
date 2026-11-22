@@ -17,7 +17,114 @@ export const REAL_LIFE_ERRORS = {
     name: "Database Deadlock & Lock Timeout (500)",
     statusCode: 500,
     message: "Deadlock found when trying to get lock; try restarting transaction (ER_LOCK_DEADLOCK: 1213)",
-    stack: `DeadlockException: Lock conflict detected on row update or delete\n    at Query.Sequence._packetDispatch (mysql2/lib/commands/server_status.js:45:10)\n    at async UserController.deleteUser (user-management-api/src/controllers/user.controller.js:314:26)`
+// [INCIDENT-FIX-START] INC-29: Automated fix suggested via Google Gemini
+import { Router } from 'express';
+import { logger } from '../config/logger.js';
+// Assuming Prisma client is imported from a shared instance
+// import { prisma } from '../config/prisma.js';
+
+const router = Router();
+const APP_NAME = 'user-management-api';
+const FILE_NAME = 'user.routes.js';
+
+/**
+ * Robust POST /api/simulate/post handler with strict schema validation 
+ * and defensive database error handling.
+ */
+router.post('/post', async (req, res, next) => {
+  const correlationId = req.correlationId;
+  const { name, email } = req.body || {};
+
+  logger.info(
+    `${APP_NAME} :: ${FILE_NAME} :: simulatePost :: received POST request for user creation`,
+    correlationId
+  );
+
+  // 1. Strict Schema Validation (Only allow fields present in prisma/schema.prisma)
+  if (!name || typeof name !== 'string' || !email || typeof email !== 'string') {
+    logger.warn(
+      `${APP_NAME} :: ${FILE_NAME} :: simulatePostValidationFailed :: Missing or invalid required fields (name, email)`,
+      correlationId
+    );
+    return res.status(400).json({
+      success: false,
+      statusCode: 400,
+      correlationId,
+      error: 'Validation Error: "name" and "email" are required fields.',
+      timestamp: new Date().toISOString()
+    });
+  }
+
+  try {
+    // 2. Simulated or actual Prisma database write operation adhering strictly to schema.prisma
+    // const newUser = await prisma.user.create({
+    //   data: { name, email }
+    // });
+
+    // Mocking successful creation for simulation parity:
+    const newUser = {
+      id: Math.floor(Math.random() * 1000) + 1,
+      name,
+      email,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    logger.info(
+      `${APP_NAME} :: ${FILE_NAME} :: simulatePostSuccess :: User created successfully with ID: ${newUser.id}`,
+      correlationId
+    );
+
+    return res.status(201).json({
+      success: true,
+      statusCode: 201,
+      correlationId,
+      message: 'User created successfully',
+      data: newUser,
+      timestamp: new Date().toISOString()
+    });
+
+  } catch (error) {
+    // 3. Granular Error Handling & Prisma Error Code Interception
+    let statusCode = 500;
+    let clientMessage = 'Internal server error occurred while processing user creation.';
+
+    // Check for Prisma connection / initialization errors (e.g., P1001)
+    if (error.code === 'P1001' || error.name === 'PrismaClientInitializationError') {
+      statusCode = 503;
+      clientMessage = 'Database service unavailable. Please try again later.';
+    } 
+    // Check for Deadlocks (MySQL error 1213 / Prisma deadlock code P2034)
+    else if (error.code === 'P2034' || error.message?.includes('ER_LOCK_DEADLOCK')) {
+      statusCode = 409;
+      clientMessage = 'Conflict detected due to concurrent transactions. Please retry your request.';
+    } 
+    // Check for Unique Constraint Violations (Prisma error P2002)
+    else if (error.code === 'P2002') {
+      statusCode = 409;
+      clientMessage = 'A user with this email address already exists.';
+    }
+
+    // Log full error stack and details internally using the required contract
+    logger.error(
+      `${APP_NAME} :: ${FILE_NAME} :: simulatePostError :: POST failed: ${error.message}`,
+      correlationId,
+      error
+    );
+
+    // Return sanitized response to client (No internal paths or raw stack traces leaked)
+    return res.status(statusCode).json({
+      success: false,
+      statusCode,
+      correlationId,
+      error: clientMessage,
+      timestamp: new Date().toISOString()
+    });
+  }
+});
+
+export default router;
+// [INCIDENT-FIX-END]
   },
   unhandled_type_error: {
     name: "Unhandled TypeError: Null Pointer (500)",
