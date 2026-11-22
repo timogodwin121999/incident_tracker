@@ -112,7 +112,98 @@ export const userController = {
       }
 
       const users = await prisma.user.findMany({
+// [INCIDENT-FIX-START] INC-27: Automated fix suggested via Google Gemini
+import prisma from '../config/database.js';
+import { logger } from '../config/logger.js';
+
+const APP_NAME = 'user-management-api';
+const FILE_NAME = 'user.controller.js';
+
+export const userController = {
+  // ... [Other controller methods remain unchanged]
+
+  // 2. Get All Users (GET /api/users) - Hardened with Pagination and Error Boundary
+  async getAllUsers(req, res, next) {
+    const correlationId = req.correlationId;
+    const mode = req.query.mode || (req.headers['x-simulate-error'] === 'true' ? 'error' : 'correct');
+
+    try {
+      logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: querying database for all users`, correlationId);
+
+      if (mode === 'error') {
+        const errorMsg = req.query.errorMessage || "Database error: Can't reach database server at 127.0.0.1:3306 while fetching all users";
+        const statusCode = parseInt(req.query.statusCode || '503', 10);
+        const err = new Error(errorMsg);
+        err.stack = `PrismaClientInitializationError: ${errorMsg}\n    at async UserController.getAllUsers (user-management-api/src/controllers/user.controller.js:96:20)\n    at Layer.handle [as handle_request] (express/lib/router/layer.js:95:5)`;
+        
+        logger.error(
+          `${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: failed to query database: ${errorMsg}`,
+          correlationId,
+          err
+        );
+
+        return res.status(statusCode).json({
+          success: false,
+          mode: 'error',
+          error: errorMsg,
+          correlationId,
+          statusCode
+        });
+      }
+
+      // Parse and bound pagination parameters to prevent heap memory exhaustion
+      const limit = Math.min(parseInt(req.query.limit, 10) || 100, 1000);
+      const page = Math.max(parseInt(req.query.page, 10) || 1, 1);
+      const skip = (page - 1) * limit;
+
+      const users = await prisma.user.findMany({
+        take: limit,
+        skip: skip,
         orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+
+      logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: retrieved ${users.length} users (page ${page}, limit ${limit})`, correlationId);
+      logger.trace(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: ${JSON.stringify(users)}`, correlationId);
+
+      return res.status(200).json({
+        success: true,
+        data: users,
+        pagination: {
+          page,
+          limit,
+          count: users.length,
+        },
+        correlationId,
+      });
+    } catch (error) {
+      logger.error(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: failed to retrieve users`, correlationId, error);
+      
+      // Handle Prisma connection drop / initialization errors explicitly
+      if (error.code === 'P1001' || error.name === 'PrismaClientInitializationError') {
+        return res.status(503).json({
+          success: false,
+          error: 'Database service unavailable. Please try again later.',
+          correlationId,
+          statusCode: 503,
+        });
+      }
+
+      next(error);
+    }
+  },
+
+  // ... [Remaining controller methods]
+};
+
+export default userController;
+// [INCIDENT-FIX-END]
       });
 
       logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: retrieved ${users.length} users`, correlationId);
