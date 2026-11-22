@@ -17,7 +17,126 @@ export const REAL_LIFE_ERRORS = {
     name: "Database Deadlock & Lock Timeout (500)",
     statusCode: 500,
     message: "Deadlock found when trying to get lock; try restarting transaction (ER_LOCK_DEADLOCK: 1213)",
-    stack: `DeadlockException: Lock conflict detected on row update or delete\n    at Query.Sequence._packetDispatch (mysql2/lib/commands/server_status.js:45:10)\n    at async UserController.deleteUser (user-management-api/src/controllers/user.controller.js:314:26)`
+// [INCIDENT-FIX-START] INC-29: Automated fix suggested via Google Gemini
+import { PrismaClient } from '@prisma/client';
+import { logger } from '../config/logger.js';
+
+const prisma = new PrismaClient();
+const APP_NAME = 'user-management-api';
+const FILE_NAME = 'user.controller.js';
+
+export const userController = {
+  /**
+   * Creates a new user with strict schema validation and safe error handling.
+   * POST /api/users
+   */
+  async createUser(req, res, next) {
+    const correlationId = req.correlationId;
+    const { name, email } = req.body || {};
+
+    logger.info(
+      `${APP_NAME} :: ${FILE_NAME} :: createUser :: received request to create user for email: ${email}`,
+      correlationId
+    );
+
+    // 1. Validate required fields present in Prisma schema
+    if (!name || typeof name !== 'string' || name.trim() === '') {
+      logger.warn(
+        `${APP_NAME} :: ${FILE_NAME} :: createUser :: validation failed: missing or invalid 'name'`,
+        correlationId
+      );
+      return res.status(400).json({
+        success: false,
+        error: "Validation error: 'name' is required and must be a valid string.",
+        correlationId,
+        statusCode: 400
+      });
+    }
+
+    if (!email || typeof email !== 'string' || !email.includes('@')) {
+      logger.warn(
+        `${APP_NAME} :: ${FILE_NAME} :: createUser :: validation failed: missing or invalid 'email'`,
+        correlationId
+      );
+      return res.status(400).json({
+        success: false,
+        error: "Validation error: 'email' is required and must be a valid email address.",
+        correlationId,
+        statusCode: 400
+      });
+    }
+
+    try {
+      // 2. Execute database operation strictly matching Prisma User schema
+      const newUser = await prisma.user.create({
+        data: {
+          name: name.trim(),
+          email: email.trim().toLowerCase()
+        }
+      });
+
+      logger.info(
+        `${APP_NAME} :: ${FILE_NAME} :: createUserSuccess :: user successfully created with ID: ${newUser.id}`,
+        correlationId
+      );
+
+      return res.status(201).json({
+        success: true,
+        data: newUser,
+        correlationId,
+        statusCode: 201
+      });
+
+    } catch (error) {
+      // 3. Handle Prisma-specific errors gracefully
+      if (error.code === 'P2002') {
+        // Unique constraint violation (e.g., duplicate email)
+        logger.warn(
+          `${APP_NAME} :: ${FILE_NAME} :: createUserConflict :: duplicate email attempted: ${email}`,
+          correlationId
+        );
+        return res.status(400).json({
+          success: false,
+          error: 'A user with this email address already exists.',
+          correlationId,
+          statusCode: 400
+        });
+      }
+
+      if (error.code === 'P1001' || error.name === 'PrismaClientInitializationError') {
+        // Database connectivity failure
+        logger.error(
+          `${APP_NAME} :: ${FILE_NAME} :: createUserDBUnavailable :: Database connection failed`,
+          correlationId,
+          error
+        );
+        return res.status(503).json({
+          success: false,
+          error: 'Database service currently unavailable. Please try again later.',
+          correlationId,
+          statusCode: 503
+        });
+      }
+
+      // 4. Catch-all for unhandled internal errors (deadlocks, etc.)
+      logger.error(
+        `${APP_NAME} :: ${FILE_NAME} :: createUserError :: Unexpected error during user creation: ${error.message}`,
+        correlationId,
+        error
+      );
+
+      return res.status(500).json({
+        success: false,
+        error: 'An unexpected internal server error occurred.',
+        correlationId,
+        statusCode: 500
+      });
+    }
+  }
+};
+
+export default userController;
+// [INCIDENT-FIX-END]
   },
   unhandled_type_error: {
     name: "Unhandled TypeError: Null Pointer (500)",
