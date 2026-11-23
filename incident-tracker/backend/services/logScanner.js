@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import pool from '../config/db.js';
+import { sendIncidentEmailAlert } from './emailService.js';
 
 export const ES_URL = process.env.ELASTICSEARCH_URL || 'http://localhost:9200';
 
@@ -248,7 +249,7 @@ export async function scanKibanaLogs(timeRange = 'now-1m') {
         }
       } else {
         // Create exactly 1 incident for this correlation ID
-        await pool.query(
+        const [insertResult] = await pool.query(
           `INSERT INTO incidents (
             log_id, correlation_id, service_name, message, error_message,
             stack_trace, http_method, url_path, status_code, date_time, status, raw_log
@@ -268,6 +269,24 @@ export async function scanKibanaLogs(timeRange = 'now-1m') {
           ]
         );
         insertedCount++;
+
+        const newIncidentId = insertResult.insertId;
+
+        // Automatically dispatch email alert for the new incident to configured recipients
+        sendIncidentEmailAlert({
+          id: newIncidentId,
+          correlationId,
+          serviceName,
+          message,
+          errorMessage,
+          stackTrace,
+          httpMethod,
+          urlPath,
+          statusCode,
+          dateTime
+        }).catch(mailErr => {
+          console.error(`[Email Alert Warning] Could not send email for INC-${newIncidentId}:`, mailErr.message);
+        });
       }
     }
 

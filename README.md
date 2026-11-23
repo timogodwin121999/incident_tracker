@@ -52,6 +52,15 @@ GITHUB_TOKEN=ghp_yourActualGitHubTokenHere
 # 2. Google Gemini API Key
 # Generate free API key here: https://aistudio.google.com/app/apikey
 GEMINI_API_KEY=yourActualGeminiApiKeyHere
+
+# 3. Gmail SMTP Configuration (for automated incident email alerts)
+# Generate Gmail App Password here: https://myaccount.google.com/apppasswords
+SMTP_USER=your_email@gmail.com
+SMTP_PASS=your_gmail_app_password
+EMAIL_FROM="Incident Tracker" <your_email@gmail.com>
+
+# 4. Incident Alert Recipients (Supports comma-separated emails to notify multiple team members)
+EMAIL_TO=timothygodwin555@gmail.com,developer@example.com
 ```
 
 > [!NOTE]
@@ -111,6 +120,9 @@ The root `.env` file powers secrets and dynamic values across `docker-compose.ym
 - `GITHUB_TOKEN` — Authenticates with GitHub API to fetch source code, create branches, and raise Pull Requests with AI fixes.
 - `GEMINI_API_KEY` — Connects to Google Gemini API to perform root cause analysis and generate code fixes.
 - `GEMINI_MODEL` — Configured in `docker-compose.yml` (default: `gemini-2.5-flash`).
+- `SMTP_USER` / `SMTP_PASS` — Gmail SMTP credentials for automated incident notification emails.
+- `EMAIL_FROM` — Outgoing sender address displayed on notification emails.
+- `EMAIL_TO` — Array / comma-separated list of recipient emails notified when an incident is created.
 - All internal network endpoints (`mysql`, `elasticsearch:9200`, `kibana:5601`) are automatically wired through Docker Compose service discovery.
 
 ---

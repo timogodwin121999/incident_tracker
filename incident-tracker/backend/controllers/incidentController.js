@@ -1,5 +1,6 @@
 import pool from '../config/db.js';
 import { scanKibanaLogs, extractMethod, ES_URL } from '../services/logScanner.js';
+import { sendIncidentEmailAlert, getRecipientEmails } from '../services/emailService.js';
 
 /**
  * 1. GET /api/incidents - List incidents with status, search and pagination
@@ -168,6 +169,36 @@ export async function getCorrelationLogs(req, res) {
     res.json({ success: true, count: logs.length, logs });
   } catch (err) {
     console.error('Error fetching correlation logs:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+}
+
+/**
+ * 7. POST /api/email/test - Manually trigger a test incident email alert
+ */
+export async function testEmailAlert(req, res) {
+  try {
+    const recipients = getRecipientEmails();
+    const result = await sendIncidentEmailAlert({
+      id: req.body?.id || 999,
+      serviceName: req.body?.serviceName || 'user-management-api',
+      correlationId: req.body?.correlationId || ('manual-test-' + Date.now()),
+      httpMethod: req.body?.httpMethod || 'POST',
+      urlPath: req.body?.urlPath || '/api/simulate/post',
+      statusCode: req.body?.statusCode || 503,
+      errorMessage: req.body?.errorMessage || 'Manual Test: Database error: Can\'t reach database server at 127.0.0.1:3306. Connection refused.',
+      stackTrace: req.body?.stackTrace || 'PrismaClientInitializationError: Can\'t reach database server at 127.0.0.1:3306\n    at UserController.getAllUsers (user.controller.js:114:26)',
+      dateTime: new Date().toISOString()
+    });
+
+    res.json({
+      success: true,
+      message: 'Test incident email alert sent successfully',
+      recipients,
+      ...result
+    });
+  } catch (err) {
+    console.error('Error sending test email:', err);
     res.status(500).json({ success: false, error: err.message });
   }
 }
