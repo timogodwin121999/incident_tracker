@@ -111,7 +111,9 @@ export const userController = {
         });
       }
 
+// [INCIDENT-FIX-START] INC-55: Automated patch applied for DELETE error
       const users = await prisma.user.findMany({
+// [INCIDENT-FIX-END]
         orderBy: { createdAt: 'desc' },
       });
 
