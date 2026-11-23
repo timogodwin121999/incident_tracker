@@ -111,7 +111,47 @@ export const userController = {
         });
       }
 
+// [INCIDENT-FIX-START] INC-57: Automated fix suggested via Google Gemini
+// 2. Get All Users (GET /api/users)
+  async getAllUsers(req, res, next) {
+    const correlationId = req.correlationId;
+
+    try {
+      logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: querying database`, correlationId);
+
       const users = await prisma.user.findMany({
+        orderBy: { createdAt: 'desc' },
+      });
+
+      return res.status(200).json({
+        success: true,
+        data: users,
+        correlationId,
+      });
+    } catch (error) {
+      // Log the full error internally for debugging
+      logger.error(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: database failure`, correlationId, error);
+
+      // Handle specific Prisma connectivity errors
+      if (error.code === 'P1001' || error.name === 'PrismaClientInitializationError') {
+        return res.status(503).json({
+          success: false,
+          error: 'Service temporarily unavailable. Please try again later.',
+          correlationId,
+          statusCode: 503
+        });
+      }
+
+      // Fallback for other unexpected errors
+      return res.status(500).json({
+        success: false,
+        error: 'An internal server error occurred.',
+        correlationId,
+        statusCode: 500
+      });
+    }
+  },
+// [INCIDENT-FIX-END]
         orderBy: { createdAt: 'desc' },
       });
 
