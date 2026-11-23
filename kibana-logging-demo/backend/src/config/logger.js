@@ -16,7 +16,7 @@ const logFilePath = path.join(logDirectory, 'app.log');
 // Pino logger writing to both file (for Filebeat) and stdout
 const pinoInstance = pino(
   {
-    level: process.env.LOG_LEVEL || 'trace',
+    level: process.env.LOG_LEVEL,
     messageKey: 'message',
     timestamp: () => `,"@timestamp":"${new Date().toISOString()}"`,
     formatters: {

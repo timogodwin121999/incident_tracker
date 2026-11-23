@@ -6,6 +6,8 @@ import {
   deleteIncidents,
   triggerScan,
   getCorrelationLogs,
+  getIncidentEmails,
+  sendIncidentEmail,
   testEmailAlert
 } from '../controllers/incidentController.js';
 import {
@@ -34,6 +36,10 @@ router.get('/logs/correlation/:correlationId', getCorrelationLogs);
 
 // Test Email Alert
 router.post('/email/test', testEmailAlert);
+
+// Dispatched Emails for an Incident
+router.get('/incidents/:id/emails', getIncidentEmails);
+router.post('/incidents/:id/send-email', sendIncidentEmail);
 
 // GitHub Code Preview & Highlight
 router.get('/incidents/:id/code', getIncidentCode);

@@ -8,7 +8,7 @@ import incidentRoutes from './routes/incidentRoutes.js';
 dotenv.config();
 
 const app = express();
-const PORT = process.env.PORT || 3011;
+const PORT = parseInt(process.env.PORT, 10);
 
 // Middleware
 app.use(cors());

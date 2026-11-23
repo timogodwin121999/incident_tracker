@@ -181,16 +181,17 @@ services:
       - DB_PASSWORD=rootpassword
       - DB_NAME=incident_tracker
       - ELASTICSEARCH_URL=http://elasticsearch:9200
-      - GITHUB_OWNER=timogodwin121999
-      - GITHUB_REPO=incident_tracker
-      - GITHUB_BRANCH=main
+      - GITHUB_OWNER=${GITHUB_OWNER}
+      - GITHUB_REPO=${GITHUB_REPO}
+      - GITHUB_BRANCH=${GITHUB_BRANCH}
       - GITHUB_TOKEN=${GITHUB_TOKEN}
       - GEMINI_API_KEY=${GEMINI_API_KEY}
-      - GEMINI_MODEL=gemini-2.5-flash
+      - GEMINI_MODEL=${GEMINI_MODEL}
       - SMTP_USER=${SMTP_USER}
       - SMTP_PASS=${SMTP_PASS}
       - EMAIL_FROM=${EMAIL_FROM}
       - EMAIL_TO=${EMAIL_TO}
+      - APP_BASE_URL=${APP_BASE_URL}
     networks:
       - logging-net
     depends_on:

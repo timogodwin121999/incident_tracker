@@ -2,8 +2,8 @@
  * Automated Test Suite for User Management API & Logging Verification
  */
 
-const BASE_URL = process.env.API_BASE_URL || 'http://localhost:3000';
-const ES_URL = process.env.ELASTICSEARCH_URL || 'http://localhost:9200';
+const BASE_URL = process.env.API_BASE_URL;
+const ES_URL = process.env.ELASTICSEARCH_URL;
 
 async function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

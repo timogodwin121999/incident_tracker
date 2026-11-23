@@ -46,3 +46,16 @@ CREATE TABLE IF NOT EXISTS `incident_pull_requests` (
   INDEX `idx_incident_id` (`incident_id`),
   CONSTRAINT `fk_incident_pr` FOREIGN KEY (`incident_id`) REFERENCES `incidents` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS `incident_emails` (
+  `id` INT AUTO_INCREMENT PRIMARY KEY,
+  `incident_id` INT NOT NULL,
+  `recipient` VARCHAR(255) NOT NULL,
+  `subject` VARCHAR(255) NOT NULL,
+  `status` VARCHAR(50) DEFAULT 'SENT',
+  `message_id` VARCHAR(255) DEFAULT NULL,
+  `error_message` TEXT DEFAULT NULL,
+  `sent_at` DATETIME DEFAULT CURRENT_TIMESTAMP,
+  INDEX `idx_incident_id` (`incident_id`),
+  CONSTRAINT `fk_incident_email` FOREIGN KEY (`incident_id`) REFERENCES `incidents` (`id`) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

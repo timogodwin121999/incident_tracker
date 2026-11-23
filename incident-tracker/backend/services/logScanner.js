@@ -1,8 +1,8 @@
 import cron from 'node-cron';
 import pool from '../config/db.js';
-import { sendIncidentEmailAlert } from './emailService.js';
+import { sendIncidentEmailAlert, extractRoute } from './emailService.js';
 
-export const ES_URL = process.env.ELASTICSEARCH_URL || 'http://localhost:9200';
+export const ES_URL = process.env.ELASTICSEARCH_URL;
 
 export function toMySQLDateTime(isoStr) {
   if (!isoStr) return null;
@@ -176,7 +176,9 @@ export async function scanKibanaLogs(timeRange = 'now-1m') {
       for (const h of corrHits) {
         const s = h._source || {};
         if (!httpMethod) httpMethod = s['http.request.method'] || s.method || extractMethod(s.message);
-        if (!urlPath && (s['url.path'] || s.url || s.path)) urlPath = s['url.path'] || s.url || s.path;
+        if (!urlPath) {
+          urlPath = s['url.path'] || s.url || s.path || s.originalUrl || s['http.request.url'] || s['http.url'] || extractRoute(s.message);
+        }
         if (!statusCode && (s['http.response.status_code'] || s.statusCode)) {
           statusCode = s['http.response.status_code'] || s.statusCode;
         }
@@ -184,15 +186,16 @@ export async function scanKibanaLogs(timeRange = 'now-1m') {
 
       const message = primarySrc.message || 'Error occurred';
       if (!httpMethod) httpMethod = extractMethod(message);
+      if (!urlPath) urlPath = extractRoute(message) || extractRoute(primarySrc.error?.message);
 
-      // If method is still not found, query ES for any request logs matching this correlation ID
-      if (!httpMethod && correlationId && correlationId !== 'N/A') {
+      // If method or urlPath is still missing, query ES for any request logs matching this correlation ID
+      if ((!httpMethod || !urlPath || httpMethod === 'UNKNOWN') && correlationId && correlationId !== 'N/A') {
         try {
           const corrRes = await fetch(`${ES_URL}/user-management-logs-*/_search`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              size: 5,
+              size: 10,
               query: {
                 bool: {
                   should: [
@@ -211,10 +214,15 @@ export async function scanKibanaLogs(timeRange = 'now-1m') {
             for (const h of corrData.hits?.hits || []) {
               const s = h._source || {};
               const foundMethod = s['http.request.method'] || s.method || extractMethod(s.message);
-              if (foundMethod) {
+              if (foundMethod && (!httpMethod || httpMethod === 'UNKNOWN')) {
                 httpMethod = foundMethod;
-                if (!urlPath) urlPath = s['url.path'] || s.url || s.path;
-                break;
+              }
+              const foundPath = s['url.path'] || s.url || s.path || s.originalUrl || s['http.request.url'] || s['http.url'] || extractRoute(s.message);
+              if (foundPath && !urlPath) {
+                urlPath = foundPath;
+              }
+              if (!statusCode && (s['http.response.status_code'] || s.statusCode)) {
+                statusCode = s['http.response.status_code'] || s.statusCode;
               }
             }
           }
@@ -226,25 +234,34 @@ export async function scanKibanaLogs(timeRange = 'now-1m') {
       if (!httpMethod) httpMethod = 'UNKNOWN';
       const errorMessage = primarySrc.error?.message || primarySrc['error.message'] || primarySrc.message || null;
       const stackTrace = primarySrc.error?.stack || primarySrc['error.stack'] || null;
+
+      // Extract status code from error message if still missing
+      if (!statusCode && errorMessage) {
+        const scMatch = errorMessage.match(/\b(5\d\d|4\d\d)\b/);
+        if (scMatch) statusCode = parseInt(scMatch[1], 10);
+      }
+      if (!statusCode) statusCode = 500;
+
       const dateTime = toMySQLDateTime(primarySrc['@timestamp']);
       const rawLog = JSON.stringify(primarySrc);
 
       // Check if incident already exists for this correlation ID or log_id
       const [existing] = await pool.query(
-        'SELECT id, stack_trace, status_code FROM incidents WHERE correlation_id = ? OR log_id = ? LIMIT 1',
+        'SELECT id, stack_trace, status_code, url_path FROM incidents WHERE correlation_id = ? OR log_id = ? LIMIT 1',
         [correlationId, logId]
       );
 
       if (existing.length > 0) {
-        // Incident already exists - enrich if stack_trace or status_code was missing
-        if ((stackTrace && !existing[0].stack_trace) || (statusCode && !existing[0].status_code)) {
+        // Incident already exists - enrich if stack_trace, status_code, or url_path was missing
+        if ((stackTrace && !existing[0].stack_trace) || (statusCode && !existing[0].status_code) || (urlPath && !existing[0].url_path)) {
           await pool.query(
             `UPDATE incidents 
              SET stack_trace = COALESCE(?, stack_trace), 
                  status_code = COALESCE(?, status_code),
+                 url_path = COALESCE(?, url_path),
                  http_method = CASE WHEN http_method = 'UNKNOWN' THEN ? ELSE http_method END
              WHERE id = ?`,
-            [stackTrace, statusCode, httpMethod, existing[0].id]
+            [stackTrace, statusCode, urlPath, httpMethod, existing[0].id]
           );
         }
       } else {

@@ -10,7 +10,7 @@ import app from './app.js';
 import { logger } from './config/logger.js';
 import prisma from './config/database.js';
 
-const PORT = parseInt(process.env.PORT, 10) || 3000;
+const PORT = parseInt(process.env.PORT, 10);
 
 const server = app.listen(PORT, () => {
   logger.info(

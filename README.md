@@ -57,10 +57,10 @@ GEMINI_API_KEY=yourActualGeminiApiKeyHere
 # Generate Gmail App Password here: https://myaccount.google.com/apppasswords
 SMTP_USER=your_email@gmail.com
 SMTP_PASS=your_gmail_app_password
-EMAIL_FROM="Incident Tracker" <your_email@gmail.com>
+EMAIL_FROM=your_email@gmail.com
 
 # 4. Incident Alert Recipients (Supports comma-separated emails to notify multiple team members)
-EMAIL_TO=timothygodwin555@gmail.com,developer@example.com
+EMAIL_TO=alerts@example.com,devops-team@example.com
 ```
 
 > [!NOTE]

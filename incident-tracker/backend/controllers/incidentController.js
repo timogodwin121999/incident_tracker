@@ -44,7 +44,7 @@ export async function getIncidents(req, res) {
 }
 
 /**
- * 2. GET /api/incidents/:id - Single incident details
+ * 2. GET /api/incidents/:id - Single incident details (including dispatched email history)
  */
 export async function getIncidentById(req, res) {
   try {
@@ -52,7 +52,13 @@ export async function getIncidentById(req, res) {
     if (rows.length === 0) {
       return res.status(404).json({ success: false, error: 'Incident not found' });
     }
-    res.json({ success: true, incident: rows[0] });
+    const incident = rows[0];
+    const [emails] = await pool.query(
+      'SELECT id, incident_id, recipient, subject, status, message_id, error_message, sent_at FROM incident_emails WHERE incident_id = ? ORDER BY sent_at DESC',
+      [req.params.id]
+    );
+    incident.emails = emails;
+    res.json({ success: true, incident });
   } catch (err) {
     console.error('Error fetching incident:', err);
     res.status(500).json({ success: false, error: err.message });
@@ -174,22 +180,70 @@ export async function getCorrelationLogs(req, res) {
 }
 
 /**
- * 7. POST /api/email/test - Manually trigger a test incident email alert
+ * 7. GET /api/incidents/:id/emails - Fetch dispatched email alert history for an incident
+ */
+export async function getIncidentEmails(req, res) {
+  try {
+    const [emails] = await pool.query(
+      'SELECT id, incident_id, recipient, subject, status, message_id, error_message, sent_at FROM incident_emails WHERE incident_id = ? ORDER BY sent_at DESC',
+      [req.params.id]
+    );
+    res.json({ success: true, count: emails.length, emails });
+  } catch (err) {
+    console.error('Error fetching incident emails:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+}
+
+/**
+ * 8. POST /api/incidents/:id/send-email - Dispatch / resend email alert for a specific incident
+ */
+export async function sendIncidentEmail(req, res) {
+  try {
+    const [rows] = await pool.query('SELECT * FROM incidents WHERE id = ?', [req.params.id]);
+    if (rows.length === 0) {
+      return res.status(404).json({ success: false, error: 'Incident not found' });
+    }
+    const incident = rows[0];
+    const sendResult = await sendIncidentEmailAlert(incident);
+    const [emails] = await pool.query(
+      'SELECT id, incident_id, recipient, subject, status, message_id, error_message, sent_at FROM incident_emails WHERE incident_id = ? ORDER BY sent_at DESC',
+      [req.params.id]
+    );
+    res.json({
+      success: true,
+      message: `Email alert dispatched to ${sendResult.recipients?.join(', ')}`,
+      result: sendResult,
+      emails
+    });
+  } catch (err) {
+    console.error('Error sending incident email:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+}
+
+/**
+ * 9. POST /api/email/test - Manually trigger a test incident email alert
  */
 export async function testEmailAlert(req, res) {
   try {
     const recipients = getRecipientEmails();
-    const result = await sendIncidentEmailAlert({
-      id: req.body?.id || 999,
-      serviceName: req.body?.serviceName || 'user-management-api',
-      correlationId: req.body?.correlationId || ('manual-test-' + Date.now()),
-      httpMethod: req.body?.httpMethod || 'POST',
-      urlPath: req.body?.urlPath || '/api/simulate/post',
-      statusCode: req.body?.statusCode || 503,
-      errorMessage: req.body?.errorMessage || 'Manual Test: Database error: Can\'t reach database server at 127.0.0.1:3306. Connection refused.',
-      stackTrace: req.body?.stackTrace || 'PrismaClientInitializationError: Can\'t reach database server at 127.0.0.1:3306\n    at UserController.getAllUsers (user.controller.js:114:26)',
+    const [latest] = await pool.query('SELECT id, service_name, correlation_id, http_method, url_path, status_code, error_message, stack_trace, date_time FROM incidents ORDER BY id DESC LIMIT 1');
+    const baseIncident = latest.length > 0 ? latest[0] : null;
+
+    const payload = {
+      id: req.body?.id || baseIncident?.id || 1,
+      serviceName: req.body?.serviceName || baseIncident?.service_name || 'user-management-api',
+      correlationId: req.body?.correlationId || baseIncident?.correlation_id || ('manual-test-' + Date.now()),
+      httpMethod: req.body?.httpMethod || baseIncident?.http_method || 'POST',
+      urlPath: req.body?.urlPath || baseIncident?.url_path || '/api/simulate/post',
+      statusCode: req.body?.statusCode || baseIncident?.status_code || 503,
+      errorMessage: req.body?.errorMessage || baseIncident?.error_message || 'Manual Test: Database error: Can\'t reach database server at 127.0.0.1:3306. Connection refused.',
+      stackTrace: req.body?.stackTrace || baseIncident?.stack_trace || 'PrismaClientInitializationError: Can\'t reach database server at 127.0.0.1:3306\n    at UserController.getAllUsers (user.controller.js:114:26)',
       dateTime: new Date().toISOString()
-    });
+    };
+
+    const result = await sendIncidentEmailAlert(payload);
 
     res.json({
       success: true,

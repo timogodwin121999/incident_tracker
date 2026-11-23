@@ -43,6 +43,12 @@ export function App() {
   const [syncingPrs, setSyncingPrs] = useState(false);
   const [prSyncMsg, setPrSyncMsg] = useState(null);
 
+  // Dispatched Emails Tracking State
+  const [incidentEmails, setIncidentEmails] = useState([]);
+  const [loadingEmails, setLoadingEmails] = useState(false);
+  const [sendingEmail, setSendingEmail] = useState(false);
+  const [emailAlertMsg, setEmailAlertMsg] = useState(null);
+
   // 1. Fetch Incidents
   const fetchIncidents = async () => {
     try {
@@ -122,8 +128,10 @@ export function App() {
         setSelectedModel(activeIncident.ai_review_model || 'gemini-2.5-flash-lite');
       }
       fetchIncidentPrs(activeIncident.id, false);
+      fetchIncidentEmails(activeIncident.id);
     } else {
       setIncidentPrs([]);
+      setIncidentEmails([]);
     }
   }, [activeIncident]);
 
@@ -131,12 +139,54 @@ export function App() {
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && activeIncident) {
-        setActiveIncident(null);
+        handleCloseIncident();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeIncident]);
+
+  // Handle direct navigation to /details/:id and browser popstate (back/forward)
+  useEffect(() => {
+    const handleUrlRoute = async () => {
+      const match = window.location.pathname.match(/^\/details\/(\d+)/i);
+      if (match) {
+        const incidentId = match[1];
+        try {
+          const res = await fetch(`/api/incidents/${incidentId}`);
+          const data = await res.json();
+          if (data.success && data.incident) {
+            setActiveIncident(data.incident);
+            setModalTab('details');
+          }
+        } catch (err) {
+          console.error('Error loading incident from URL /details/:id:', err);
+        }
+      } else if (!match && activeIncident) {
+        setActiveIncident(null);
+      }
+    };
+
+    handleUrlRoute();
+
+    window.addEventListener('popstate', handleUrlRoute);
+    return () => window.removeEventListener('popstate', handleUrlRoute);
+  }, []);
+
+  const handleOpenIncident = (inc) => {
+    setActiveIncident(inc);
+    setModalTab('details');
+    if (window.location.pathname !== `/details/${inc.id}`) {
+      window.history.pushState(null, '', `/details/${inc.id}`);
+    }
+  };
+
+  const handleCloseIncident = () => {
+    setActiveIncident(null);
+    if (window.location.pathname.startsWith('/details/')) {
+      window.history.pushState(null, '', '/');
+    }
+  };
 
   // Fetch AI Review
   const fetchAiReview = async (force = false, model = selectedModel) => {
@@ -185,6 +235,47 @@ export function App() {
     } finally {
       setLoadingPrs(false);
       setSyncingPrs(false);
+    }
+  };
+
+  // Fetch Emails for an Incident
+  const fetchIncidentEmails = async (incidentId) => {
+    if (!incidentId) return;
+    setLoadingEmails(true);
+    try {
+      const res = await fetch(`/api/incidents/${incidentId}/emails`);
+      const data = await res.json();
+      if (data.success) {
+        setIncidentEmails(data.emails || []);
+      }
+    } catch (err) {
+      console.error('Error fetching incident emails:', err);
+    } finally {
+      setLoadingEmails(false);
+    }
+  };
+
+  // Dispatch or Resend Email Alert for an Incident
+  const handleSendEmailAlert = async (incidentId) => {
+    if (!incidentId) return;
+    setSendingEmail(true);
+    setEmailAlertMsg(null);
+    try {
+      const res = await fetch(`/api/incidents/${incidentId}/send-email`, {
+        method: 'POST'
+      });
+      const data = await res.json();
+      if (data.success) {
+        setIncidentEmails(data.emails || []);
+        setEmailAlertMsg(`Email alert dispatched successfully to ${data.result?.recipients?.join(', ') || 'recipients'}`);
+        setTimeout(() => setEmailAlertMsg(null), 6000);
+      } else {
+        setEmailAlertMsg(`Failed to dispatch email: ${data.error || 'Server error'}`);
+      }
+    } catch (err) {
+      setEmailAlertMsg(`Error: ${err.message}`);
+    } finally {
+      setSendingEmail(false);
     }
   };
 
@@ -365,15 +456,12 @@ ${aiReview || 'No formal AI review generated.'}
           handleScanNow={handleScanNow}
           handleClearAll={handleClearAll}
           handleStatusToggle={handleStatusToggle}
-          onSelectIncident={(inc) => {
-            setActiveIncident(inc);
-            setModalTab('details');
-          }}
+          onSelectIncident={handleOpenIncident}
         />
       ) : (
         <IncidentDetailsPage
           incident={activeIncident}
-          onBack={() => setActiveIncident(null)}
+          onBack={handleCloseIncident}
           handleStatusToggle={handleStatusToggle}
           modalTab={modalTab}
           setModalTab={setModalTab}
@@ -401,6 +489,12 @@ ${aiReview || 'No formal AI review generated.'}
           prSyncMsg={prSyncMsg}
           onSyncPrs={() => fetchIncidentPrs(activeIncident.id, true)}
           onDismissSyncMsg={() => setPrSyncMsg(null)}
+          incidentEmails={incidentEmails}
+          loadingEmails={loadingEmails}
+          sendingEmail={sendingEmail}
+          emailAlertMsg={emailAlertMsg}
+          onSendEmailAlert={handleSendEmailAlert}
+          onRefreshEmails={() => fetchIncidentEmails(activeIncident.id)}
         />
       )}
 

@@ -1,11 +1,11 @@
 import mysql from 'mysql2/promise';
 
 export const pool = mysql.createPool({
-  host: process.env.DB_HOST || '127.0.0.1',
-  port: parseInt(process.env.DB_PORT || '3306', 10),
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || 'rootpassword',
-  database: process.env.DB_NAME || 'incident_tracker',
+  host: process.env.DB_HOST,
+  port: parseInt(process.env.DB_PORT, 10),
+  user: process.env.DB_USER,
+  password: process.env.DB_PASSWORD,
+  database: process.env.DB_NAME,
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0
@@ -71,8 +71,24 @@ export async function initDb() {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
     `);
 
+    // 3. Ensure incident_emails table exists
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS incident_emails (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        incident_id INT NOT NULL,
+        recipient VARCHAR(255) NOT NULL,
+        subject VARCHAR(255) NOT NULL,
+        status VARCHAR(50) DEFAULT 'SENT',
+        message_id VARCHAR(255) DEFAULT NULL,
+        error_message TEXT DEFAULT NULL,
+        sent_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_incident_id (incident_id),
+        CONSTRAINT fk_incident_email FOREIGN KEY (incident_id) REFERENCES incidents (id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+    `);
+
     connection.release();
-    console.log('[Database] incident_tracker.incidents & incident_pull_requests tables verified.');
+    console.log('[Database] incident_tracker tables (incidents, incident_pull_requests, incident_emails) verified.');
   } catch (err) {
     console.error('[Database] Initialization error:', err.message);
   }

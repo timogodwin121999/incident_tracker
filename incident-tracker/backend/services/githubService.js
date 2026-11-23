@@ -1,7 +1,7 @@
-export const GITHUB_OWNER = process.env.GITHUB_OWNER || 'timogodwin121999';
-export const GITHUB_REPO = process.env.GITHUB_REPO || 'incident_tracker';
-export const GITHUB_BRANCH = process.env.GITHUB_BRANCH || 'main';
-export const GITHUB_TOKEN = process.env.GITHUB_TOKEN || '';
+export const GITHUB_OWNER = process.env.GITHUB_OWNER;
+export const GITHUB_REPO = process.env.GITHUB_REPO;
+export const GITHUB_BRANCH = process.env.GITHUB_BRANCH;
+export const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
 
 export function getGitHubHeaders() {
   const headers = {

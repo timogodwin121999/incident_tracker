@@ -5,6 +5,7 @@ import CorrelationLogsTab from './tabs/CorrelationLogsTab.jsx';
 import GitHubCodeTab from './tabs/GitHubCodeTab.jsx';
 import AiCodeReviewTab from './tabs/AiCodeReviewTab.jsx';
 import PullRequestsTab from './tabs/PullRequestsTab.jsx';
+import DispatchedEmailsTab from './tabs/DispatchedEmailsTab.jsx';
 
 export function IncidentDetailsPage({
   incident,
@@ -32,7 +33,13 @@ export function IncidentDetailsPage({
   syncingPrs,
   prSyncMsg,
   onSyncPrs,
-  onDismissSyncMsg
+  onDismissSyncMsg,
+  incidentEmails = [],
+  loadingEmails = false,
+  sendingEmail = false,
+  emailAlertMsg = null,
+  onSendEmailAlert,
+  onRefreshEmails
 }) {
   return (
     <div className="w-full min-h-screen flex flex-col animate-fadeIn">
@@ -165,6 +172,20 @@ export function IncidentDetailsPage({
               {loadingPrs ? '...' : incidentPrs.length}
             </span>
           </button>
+          <button
+            type="button"
+            onClick={() => setModalTab('emails')}
+            className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer ${
+              modalTab === 'emails'
+                ? 'bg-blue-600 text-white shadow-md'
+                : 'bg-slate-800/60 text-slate-400 hover:text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            <span>📧 Dispatched Emails</span>
+            <span className="px-1.5 py-0.2 rounded bg-black/40 text-[10px] font-mono">
+              {loadingEmails ? '...' : incidentEmails.length}
+            </span>
+          </button>
         </div>
 
         {/* Tab Content Box */}
@@ -175,6 +196,13 @@ export function IncidentDetailsPage({
               parsedLocation={parsedLocation}
               copyToClipboard={copyToClipboard}
               copiedKey={copiedKey}
+              emails={incidentEmails}
+              loadingEmails={loadingEmails}
+              sendingEmail={sendingEmail}
+              emailAlertMsg={emailAlertMsg}
+              onSendEmailAlert={onSendEmailAlert}
+              onRefreshEmails={onRefreshEmails}
+              onNavigateToEmails={() => setModalTab('emails')}
             />
           )}
 
@@ -217,6 +245,20 @@ export function IncidentDetailsPage({
               onSyncPrs={onSyncPrs}
               onOpenPrEditor={onOpenPrEditor}
               onDismissSyncMsg={onDismissSyncMsg}
+            />
+          )}
+
+          {modalTab === 'emails' && (
+            <DispatchedEmailsTab
+              incident={incident}
+              emails={incidentEmails}
+              loadingEmails={loadingEmails}
+              sendingEmail={sendingEmail}
+              emailAlertMsg={emailAlertMsg}
+              onSendEmailAlert={onSendEmailAlert}
+              onRefreshEmails={onRefreshEmails}
+              copyToClipboard={copyToClipboard}
+              copiedKey={copiedKey}
             />
           )}
         </div>

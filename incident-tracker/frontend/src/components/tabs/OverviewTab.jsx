@@ -5,12 +5,22 @@ export function OverviewTab({
   incident,
   parsedLocation,
   copyToClipboard,
-  copiedKey
+  copiedKey,
+  emails = [],
+  loadingEmails = false,
+  sendingEmail = false,
+  emailAlertMsg = null,
+  onSendEmailAlert,
+  onRefreshEmails,
+  onNavigateToEmails
 }) {
   const [showRawLog, setShowRawLog] = useState(false);
 
+  // Inferred or stored route
+  const displayRoute = incident.url_path || 'Simulated / Internal';
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Error Message banner */}
       <div className="bg-rose-950/30 border border-rose-900/40 p-4 rounded-xl shadow-inner">
         <div className="text-slate-400 font-semibold mb-1 text-xs">Error Message:</div>
@@ -58,8 +68,13 @@ export function OverviewTab({
         {/* Left Column */}
         <div className="space-y-3 bg-slate-950/60 p-4 rounded-xl border border-slate-800">
           <div>
-            <span className="text-slate-400 text-xs block mb-1">HTTP Method:</span>
-            <div>{getMethodBadge(incident.http_method)}</div>
+            <span className="text-slate-400 text-xs block mb-1">HTTP Method & Route:</span>
+            <div className="flex items-center gap-2 flex-wrap">
+              {getMethodBadge(incident.http_method)}
+              <span className="font-mono text-xs px-2.5 py-1 rounded bg-slate-900 text-sky-300 border border-slate-800 font-semibold break-all">
+                {displayRoute}
+              </span>
+            </div>
           </div>
           <div>
             <span className="text-slate-400 text-xs block mb-1">Status Code:</span>
@@ -87,24 +102,70 @@ export function OverviewTab({
               </span>
               <button
                 onClick={() => copyToClipboard(incident.correlation_id, 'corrId')}
-                className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 rounded text-[11px] border border-slate-700 transition"
+                className="px-2 py-0.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-300 rounded text-[11px] border border-slate-700 transition cursor-pointer"
               >
                 {copiedKey === 'corrId' ? '✓ Copied' : 'Copy'}
               </button>
             </div>
           </div>
           <div>
-            <span className="text-slate-400 text-xs block mb-1">Date & Time:</span>
+            <span className="text-slate-400 text-xs block mb-1">Log Event Timestamp:</span>
             <div className="font-mono text-slate-200 text-xs">
-              {new Date(incident.date_time).toLocaleString()}
+              {incident.date_time ? new Date(incident.date_time).toLocaleString() : 'N/A'}
             </div>
           </div>
           <div>
-            <span className="text-slate-400 text-xs block mb-1">First Detected:</span>
+            <span className="text-slate-400 text-xs block mb-1">First Detected by Auto-Scanner:</span>
             <div className="font-mono text-slate-400 text-xs">
-              {new Date(incident.created_at).toLocaleString()}
+              {incident.created_at ? new Date(incident.created_at).toLocaleString() : 'N/A'}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Dispatched Email Notifications Summary Banner linking to Top Tab */}
+      <div className="bg-slate-950/80 border border-blue-900/30 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 shadow-sm">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-lg">
+            📧
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-slate-200 text-xs">Dispatched Email Notifications</span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-blue-500/20 text-blue-400 border border-blue-500/30">
+                {emails.length} Alert{emails.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="text-slate-400 text-[11px] mt-0.5">
+              {emails.length > 0
+                ? `Last sent to ${emails[0].recipient} (${emails[0].status}) at ${new Date(emails[0].sent_at).toLocaleTimeString()}`
+                : 'No alert emails dispatched yet for this incident.'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {onSendEmailAlert && (
+            <button
+              type="button"
+              onClick={() => onSendEmailAlert(incident.id)}
+              disabled={sendingEmail}
+              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 text-slate-200 rounded-lg text-xs font-semibold border border-slate-700 transition cursor-pointer disabled:opacity-50"
+            >
+              {sendingEmail ? '⏳ Sending...' : '📨 Quick Resend'}
+            </button>
+          )}
+
+          {onNavigateToEmails && (
+            <button
+              type="button"
+              onClick={onNavigateToEmails}
+              className="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 active:scale-95 text-white rounded-lg text-xs font-bold shadow-md transition flex items-center gap-1 cursor-pointer"
+            >
+              <span>View Dispatched Emails Tab</span>
+              <span>&rarr;</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -123,7 +184,7 @@ export function OverviewTab({
               e.stopPropagation();
               copyToClipboard(incident.raw_log, 'rawLog');
             }}
-            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[11px] border border-slate-700"
+            className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-[11px] border border-slate-700 cursor-pointer"
           >
             {copiedKey === 'rawLog' ? '✓ Copied JSON' : 'Copy JSON'}
           </button>

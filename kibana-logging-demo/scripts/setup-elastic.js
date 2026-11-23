@@ -2,8 +2,8 @@
  * Setup script for Elasticsearch Index Template and Kibana Data View
  */
 
-const ES_URL = process.env.ELASTICSEARCH_URL || 'http://localhost:9200';
-const KIBANA_URL = process.env.KIBANA_URL || 'http://localhost:5601';
+const ES_URL = process.env.ELASTICSEARCH_URL;
+const KIBANA_URL = process.env.KIBANA_URL;
 
 async function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
