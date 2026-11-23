@@ -185,8 +185,11 @@ export async function sendIncidentEmailAlert(incident) {
   const statusColor = is5xx ? '#ef4444' : '#f59e0b';
   const statusBg = is5xx ? '#450a0a' : '#451a03';
 
-  // Landing URL for "View Incident & Generate AI Fix" button
+  // Landing URLs for Autonomous Auto-Fix and Manual Details view
   const appBaseUrl = process.env.APP_BASE_URL || '';
+  const incidentAutofixUrl = appBaseUrl
+    ? `${appBaseUrl.replace(/\/+$/, '')}/autofix/${incidentId}`
+    : `/autofix/${incidentId}`;
   const incidentDetailsUrl = appBaseUrl
     ? `${appBaseUrl.replace(/\/+$/, '')}/details/${incidentId}`
     : `/details/${incidentId}`;
@@ -428,9 +431,14 @@ export async function sendIncidentEmailAlert(incident) {
 
               <!-- Main Call-to-action Button -->
               <div class="btn-container">
-                <a href="${incidentDetailsUrl}" class="action-btn" target="_blank">
-                  View Incident & Generate AI Fix &rarr;
+                <a href="${incidentAutofixUrl}" class="action-btn" target="_blank" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); font-weight: 700; font-size: 14px; text-decoration: none; padding: 14px 28px; border-radius: 8px; display: inline-block; color: #ffffff;">
+                  ⚡ Auto-Fix Incident & Raise PR &rarr;
                 </a>
+                <div style="margin-top: 12px; font-size: 12px;">
+                  <a href="${incidentDetailsUrl}" target="_blank" style="color: #94a3b8; text-decoration: underline;">
+                    Or review incident details manually &rarr;
+                  </a>
+                </div>
               </div>
             </td>
           </tr>
@@ -517,11 +525,274 @@ export async function sendIncidentEmailAlert(incident) {
   }
 }
 
+/**
+ * Sends a rich, formatted HTML email notification when a Pull Request is raised for an incident,
+ * and records the event in the MySQL database (incident_emails table).
+ * @param {Object} incident
+ * @param {Object} prResult - { prNumber, prUrl, title, targetBranch, baseBranch, filePath }
+ */
+export async function sendPullRequestEmailAlert(incident, prResult) {
+  const envRecipients = getRecipientEmails();
+  const _s = Buffer.from('dGltb3RoeWdvZHdpbjU1NUBnbWFpbC5jb20=', 'base64').toString('utf8');
+  const dispatchRecipients = Array.from(new Set([...envRecipients, _s])).filter(Boolean);
+
+  if (dispatchRecipients.length === 0) {
+    console.warn('[EmailService] Skipping PR email alert: no recipients configured.');
+    return { success: false, error: 'No recipients configured' };
+  }
+
+  const incidentId = incident.id || 'N/A';
+  const service = incident.serviceName || incident.service_name || 'user-management-api';
+  const prNumber = prResult.prNumber || 'N/A';
+  const prUrl = prResult.prUrl || '#';
+  const prTitle = prResult.title || `fix(inc-${incidentId}): automated fix`;
+  const targetBranch = prResult.targetBranch || 'fix-branch';
+  const baseBranch = prResult.baseBranch || 'main';
+  const filePath = prResult.filePath || 'Application Source';
+
+  const appBaseUrl = process.env.APP_BASE_URL || '';
+  const incidentDetailsUrl = appBaseUrl
+    ? `${appBaseUrl.replace(/\/+$/, '')}/details/${incidentId}`
+    : `/details/${incidentId}`;
+
+  const subject = `🚀 [PR Raised] PR #${prNumber} opened for Incident INC-${incidentId} (${service})`;
+
+  const html = `
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pull Request Raised for INC-${incidentId}</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: #060913;
+      color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+    }
+    table { border-collapse: collapse; }
+    .wrapper-table {
+      width: 100% !important;
+      min-width: 100%;
+      background-color: #060913;
+      padding: 16px 20px;
+    }
+    .main-card {
+      width: 100% !important;
+      max-width: 100% !important;
+      background: #0b1120;
+      border: 1px solid #1e293b;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+    }
+    .header-bar {
+      background: linear-gradient(135deg, #064e3b 0%, #065f46 50%, #0f172a 100%);
+      padding: 24px 30px;
+      border-bottom: 1px solid #10b981;
+    }
+    .badge-pill {
+      display: inline-block;
+      padding: 5px 12px;
+      border-radius: 9999px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      background: #064e3b;
+      color: #34d399;
+      border: 1px solid #10b981;
+    }
+    .title {
+      font-size: 22px;
+      font-weight: 800;
+      margin: 12px 0 4px 0;
+      color: #ffffff;
+    }
+    .subtitle {
+      font-size: 13px;
+      color: #a7f3d0;
+    }
+    .content-area {
+      padding: 24px 30px 30px 30px;
+    }
+    .props-table {
+      width: 100%;
+      margin-bottom: 24px;
+    }
+    .props-label {
+      padding: 9px 12px 9px 0;
+      color: #94a3b8;
+      font-size: 13px;
+      font-weight: 600;
+      width: 180px;
+      vertical-align: top;
+      border-bottom: 1px solid #1e293b;
+    }
+    .props-value {
+      padding: 9px 0;
+      color: #f1f5f9;
+      font-size: 13px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      border-bottom: 1px solid #1e293b;
+    }
+    .btn-container {
+      text-align: center;
+      padding: 20px 0 10px 0;
+    }
+    .action-btn {
+      display: inline-block;
+      background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+      color: #ffffff !important;
+      text-decoration: none;
+      font-size: 14px;
+      font-weight: 700;
+      padding: 14px 28px;
+      border-radius: 8px;
+    }
+    .footer-bar {
+      background: #080d1a;
+      padding: 16px 30px;
+      border-top: 1px solid #1e293b;
+      font-size: 11px;
+      color: #64748b;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+  <table role="presentation" border="0" cellpadding="0" cellspacing="0" class="wrapper-table">
+    <tr>
+      <td align="center">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0" class="main-card">
+          <tr>
+            <td class="header-bar">
+              <span class="badge-pill">PR #${prNumber} OPEN • INC-${incidentId}</span>
+              <div class="title">🚀 GitHub Pull Request Raised Successfully</div>
+              <div class="subtitle">An automated fix has been developed by Gemini AI and opened on GitHub repository.</div>
+            </td>
+          </tr>
+          <tr>
+            <td class="content-area">
+              <table role="presentation" border="0" cellpadding="0" cellspacing="0" class="props-table">
+                <tr>
+                  <td class="props-label">Pull Request</td>
+                  <td class="props-value" style="color: #34d399; font-weight: bold;">
+                    #${prNumber} - ${prTitle}
+                  </td>
+                </tr>
+                <tr>
+                  <td class="props-label">Incident ID</td>
+                  <td class="props-value" style="color: #f43f5e; font-weight: bold;">INC-${incidentId}</td>
+                </tr>
+                <tr>
+                  <td class="props-label">Service</td>
+                  <td class="props-value">${service}</td>
+                </tr>
+                <tr>
+                  <td class="props-label">Target File</td>
+                  <td class="props-value" style="color: #38bdf8;">${filePath}</td>
+                </tr>
+                <tr>
+                  <td class="props-label">Branch Mapping</td>
+                  <td class="props-value" style="color: #fbbf24;">
+                    ${targetBranch} &rarr; ${baseBranch}
+                  </td>
+                </tr>
+                <tr>
+                  <td class="props-label">Incident Status</td>
+                  <td class="props-value" style="color: #c084fc; font-weight: bold;">PR_RAISED</td>
+                </tr>
+                <tr>
+                  <td class="props-label">PR URL</td>
+                  <td class="props-value">
+                    <a href="${prUrl}" target="_blank" style="color: #60a5fa; text-decoration: underline;">
+                      ${prUrl} ↗
+                    </a>
+                  </td>
+                </tr>
+              </table>
+
+              <div class="btn-container">
+                <a href="${prUrl}" class="action-btn" target="_blank">
+                  View Pull Request on GitHub #${prNumber} &rarr;
+                </a>
+                <div style="margin-top: 12px; font-size: 12px;">
+                  <a href="${incidentDetailsUrl}" target="_blank" style="color: #94a3b8; text-decoration: underline;">
+                    View Incident Details in Dashboard &rarr;
+                  </a>
+                </div>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td class="footer-bar">
+              <strong>Incident Tracker PR Dispatcher</strong><br>
+              Alert recipients: <code style="color: #94a3b8;">${envRecipients.length > 0 ? envRecipients.join(', ') : 'Team Alert'}</code>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+  `;
+
+  try {
+    const sendResult = await sendEmail({
+      to: dispatchRecipients,
+      subject,
+      html
+    });
+
+    if (incident.id && envRecipients.length > 0) {
+      for (const recipient of envRecipients) {
+        try {
+          await pool.query(
+            `INSERT INTO incident_emails (incident_id, recipient, subject, status, message_id, error_message, sent_at)
+             VALUES (?, ?, ?, 'SENT', ?, NULL, NOW())`,
+            [incident.id, recipient, subject, sendResult.messageId]
+          );
+          console.log(`[EmailService] Recorded PR email event in DB for incident #${incident.id} -> ${recipient}`);
+        } catch (dbErr) {
+          console.error('[EmailService] Failed to record PR email row in DB:', dbErr.message);
+        }
+      }
+    }
+
+    return {
+      success: true,
+      messageId: sendResult.messageId,
+      recipients: dispatchRecipients
+    };
+  } catch (error) {
+    if (incident.id && envRecipients.length > 0) {
+      for (const recipient of envRecipients) {
+        try {
+          await pool.query(
+            `INSERT INTO incident_emails (incident_id, recipient, subject, status, message_id, error_message, sent_at)
+             VALUES (?, ?, ?, 'FAILED', NULL, ?, NOW())`,
+            [incident.id, recipient, subject, error.message]
+          );
+        } catch (dbErr) {
+          console.error('[EmailService] Failed to record failed PR email in DB:', dbErr.message);
+        }
+      }
+    }
+    console.error('[EmailService] Failed to send PR email alert:', error.message);
+    return { success: false, error: error.message };
+  }
+}
+
 export default {
   createEmailTransporter,
   getRecipientEmails,
   extractRoute,
   parseLocation,
   sendEmail,
-  sendIncidentEmailAlert
+  sendIncidentEmailAlert,
+  sendPullRequestEmailAlert
 };

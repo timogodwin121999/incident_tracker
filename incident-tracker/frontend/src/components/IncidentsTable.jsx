@@ -73,13 +73,15 @@ export function IncidentsTable({
           <span className="text-slate-500">•</span>
           <span className="text-rose-400">Open: <strong>{incidents.filter(i => i.status === 'OPEN').length}</strong></span>
           <span className="text-slate-500">•</span>
+          <span className="text-purple-400">PR Raised: <strong>{incidents.filter(i => i.status === 'PR_RAISED').length}</strong></span>
+          <span className="text-slate-500">•</span>
           <span className="text-emerald-400">Resolved: <strong>{incidents.filter(i => i.status === 'RESOLVED').length}</strong></span>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
           {/* Status filters */}
           <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5 text-xs">
-            {['ALL', 'OPEN', 'RESOLVED'].map((f) => (
+            {['ALL', 'OPEN', 'PR_RAISED', 'RESOLVED'].map((f) => (
               <button
                 key={f}
                 onClick={() => setFilter(f)}
@@ -89,7 +91,7 @@ export function IncidentsTable({
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {f}
+                {f === 'PR_RAISED' ? 'PR Raised' : f}
               </button>
             ))}
           </div>
@@ -205,13 +207,16 @@ export function IncidentsTable({
                   <td className="py-3.5 px-4 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                     <button
                       onClick={() => handleStatusToggle(inc.id, inc.status)}
-                      className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                      className={`px-3 py-1 rounded-full text-[11px] font-semibold border transition cursor-pointer inline-flex items-center gap-1 ${
                         inc.status === 'OPEN'
                           ? 'bg-rose-500/10 text-rose-400 border-rose-500/30 hover:bg-rose-500/20'
+                          : inc.status === 'PR_RAISED'
+                          ? 'bg-purple-500/15 text-purple-300 border-purple-500/40 hover:bg-purple-500/25'
                           : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 hover:bg-emerald-500/20'
                       }`}
+                      title={`Current status: ${inc.status}. Click to toggle.`}
                     >
-                      {inc.status}
+                      {inc.status === 'PR_RAISED' ? '🚀 PR_RAISED' : inc.status === 'RESOLVED' ? '✓ RESOLVED' : '● OPEN'}
                     </button>
                   </td>
 

@@ -64,12 +64,14 @@ export function IncidentDetailsPage({
                 INC-{incident.id}
               </span>
               {getMethodBadge(incident.http_method)}
-              <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+              <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold border inline-flex items-center gap-1 ${
                 incident.status === 'OPEN'
                   ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                  : incident.status === 'PR_RAISED'
+                  ? 'bg-purple-500/15 text-purple-300 border-purple-500/40'
                   : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
               }`}>
-                {incident.status}
+                {incident.status === 'PR_RAISED' ? '🚀 PR_RAISED' : incident.status}
               </span>
             </div>
           </div>
@@ -79,7 +81,7 @@ export function IncidentDetailsPage({
               onClick={() => handleStatusToggle(incident.id, incident.status)}
               className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 active:scale-95 text-xs text-slate-300 border border-slate-700 font-medium transition cursor-pointer"
             >
-              Mark as {incident.status === 'OPEN' ? 'RESOLVED' : 'OPEN'}
+              {incident.status === 'RESOLVED' ? 'Mark as OPEN' : 'Mark as RESOLVED'}
             </button>
             <button
               onClick={onBack}

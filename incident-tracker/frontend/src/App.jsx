@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import IncidentsTable from './components/IncidentsTable.jsx';
 import IncidentDetailsPage from './components/IncidentDetailsPage.jsx';
+import AutoFixPage from './components/AutoFixPage.jsx';
 import PrEditorModal from './components/modals/PrEditorModal.jsx';
 
 export function App() {
@@ -8,6 +9,7 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [activeIncident, setActiveIncident] = useState(null);
+  const [autofixIncidentId, setAutofixIncidentId] = useState(null);
   const [modalTab, setModalTab] = useState('details'); // 'details' | 'correlation_logs' | 'github_code' | 'code_review' | 'pull_requests'
   const [correlationLogs, setCorrelationLogs] = useState([]);
   const [loadingLogs, setLoadingLogs] = useState(false);
@@ -146,9 +148,17 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeIncident]);
 
-  // Handle direct navigation to /details/:id and browser popstate (back/forward)
+  // Handle direct navigation to /details/:id, /autofix/:id and browser popstate (back/forward)
   useEffect(() => {
     const handleUrlRoute = async () => {
+      const autofixMatch = window.location.pathname.match(/^\/autofix\/(\d+)/i);
+      if (autofixMatch) {
+        setAutofixIncidentId(autofixMatch[1]);
+        setActiveIncident(null);
+        return;
+      }
+      setAutofixIncidentId(null);
+
       const match = window.location.pathname.match(/^\/details\/(\d+)/i);
       if (match) {
         const incidentId = match[1];
@@ -174,6 +184,7 @@ export function App() {
   }, []);
 
   const handleOpenIncident = (inc) => {
+    setAutofixIncidentId(null);
     setActiveIncident(inc);
     setModalTab('details');
     if (window.location.pathname !== `/details/${inc.id}`) {
@@ -183,7 +194,8 @@ export function App() {
 
   const handleCloseIncident = () => {
     setActiveIncident(null);
-    if (window.location.pathname.startsWith('/details/')) {
+    setAutofixIncidentId(null);
+    if (window.location.pathname.startsWith('/details/') || window.location.pathname.startsWith('/autofix/')) {
       window.history.pushState(null, '', '/');
     }
   };
@@ -392,7 +404,7 @@ ${aiReview || 'No formal AI review generated.'}
   };
 
   const handleStatusToggle = async (id, currentStatus) => {
-    const nextStatus = currentStatus === 'OPEN' ? 'RESOLVED' : 'OPEN';
+    const nextStatus = currentStatus === 'RESOLVED' ? 'OPEN' : 'RESOLVED';
     try {
       await fetch(`/api/incidents/${id}/status`, {
         method: 'PATCH',
@@ -436,6 +448,22 @@ ${aiReview || 'No formal AI review generated.'}
     }
     return null;
   };
+
+  if (autofixIncidentId) {
+    return (
+      <AutoFixPage
+        incidentId={autofixIncidentId}
+        onNavigateToDetails={(id) => {
+          window.history.pushState(null, '', `/details/${id}`);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }}
+        onBackToHome={() => {
+          window.history.pushState(null, '', '/');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }}
+      />
+    );
+  }
 
   return (
     <div className="w-full min-h-screen bg-slate-950 text-slate-100 font-sans">
