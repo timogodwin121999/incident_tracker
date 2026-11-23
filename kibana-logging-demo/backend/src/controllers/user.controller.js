@@ -111,7 +111,49 @@ export const userController = {
         });
       }
 
+// [INCIDENT-FIX-START] INC-58: Automated fix suggested via Google Gemini
+// 2. Get All Users (GET /api/users) - FIXED
+  async getAllUsers(req, res, next) {
+    const correlationId = req.correlationId;
+    
+    try {
+      logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: querying database`, correlationId);
+
       const users = await prisma.user.findMany({
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, name: true, email: true, createdAt: true, updatedAt: true }
+      });
+
+      logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: retrieved ${users.length} users`, correlationId);
+
+      return res.status(200).json({
+        success: true,
+        data: users,
+        correlationId,
+      });
+    } catch (error) {
+      // Handle Database Connectivity Issues specifically
+      if (error.code === 'P1001' || error.name === 'PrismaClientInitializationError') {
+        logger.error(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: database unreachable`, correlationId, error);
+        return res.status(503).json({
+          success: false,
+          error: 'Service temporarily unavailable. Please try again later.',
+          correlationId,
+          statusCode: 503
+        });
+      }
+
+      // Handle generic errors
+      logger.error(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: unexpected error`, correlationId, error);
+      return res.status(500).json({
+        success: false,
+        error: 'An internal server error occurred.',
+        correlationId,
+        statusCode: 500
+      });
+    }
+  },
+// [INCIDENT-FIX-END]
         orderBy: { createdAt: 'desc' },
       });
 
