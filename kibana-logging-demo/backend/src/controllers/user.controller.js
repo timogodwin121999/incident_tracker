@@ -48,9 +48,9 @@ export const userController = {
         return res.status(400).json({ error: 'Email is required', correlationId });
       }
 
-      // Check duplicate email
-      const existingUser = await prisma.user.findUnique({
-        where: { email: email.trim().toLowerCase() },
+      // Check duplicate email with defensive checks
+      const existingUser = await prisma?.user?.findUnique({
+        where: { email: email?.trim()?.toLowerCase() || '' },
       });
 
       if (existingUser) {
