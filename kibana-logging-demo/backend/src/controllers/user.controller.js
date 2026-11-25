@@ -111,9 +111,15 @@ export const userController = {
         });
       }
 
-      const users = await prisma.user.findMany({
-        orderBy: { createdAt: 'desc' },
-      });
+      let users;
+      try {
+        users = await prisma.user.findMany({
+          orderBy: { createdAt: 'desc' },
+        });
+      } catch (dbErr) {
+        logger.error(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: database connection failed`, correlationId, dbErr);
+        return res.status(503).json({ success: false, error: 'Database service unavailable', correlationId, statusCode: 503 });
+      }
 
       logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: retrieved ${users.length} users`, correlationId);
       logger.trace(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: ${JSON.stringify(users)}`, correlationId);
