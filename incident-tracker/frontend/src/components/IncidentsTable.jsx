@@ -3,6 +3,10 @@ import { getMethodBadge } from './common/Badges.jsx';
 
 export function IncidentsTable({
   incidents,
+  applications = [],
+  appFilter = 'ALL',
+  setAppFilter,
+  onNavigateToOnboard,
   loading,
   scanning,
   filter,
@@ -19,58 +23,6 @@ export function IncidentsTable({
   handleStatusToggle,
   onSelectIncident
 }) {
-  const [simLoading, setSimLoading] = React.useState(false);
-  const [simResult, setSimResult] = React.useState(null);
-
-  const triggerFault = async (scenarioKey) => {
-    setSimLoading(true);
-    setSimResult(null);
-    const headersMap = {
-      cascade: 'helper-db',
-      middleware: 'middleware-corrupt-context',
-      dual_bug: 'service-fail,cleanup-fail'
-    };
-    const titles = {
-      cascade: 'Catch-and-Rethrow Cascade (2 Errors, 1 Root Cause)',
-      middleware: 'Silent Middleware Mutation -> Downstream Crash',
-      dual_bug: 'Primary Failure + Broken Cleanup Handler (2 Bugs)'
-    };
-    const correlationId = `sim-tracker-${scenarioKey}-${Date.now()}`;
-    const apiTarget = 'http://127.0.0.1:3013/api/users';
-
-    try {
-      const res = await fetch(apiTarget, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-correlation-id': correlationId,
-          'x-request-id': correlationId,
-          'x-simulate-error': headersMap[scenarioKey]
-        },
-        body: JSON.stringify({
-          name: `Cascading Simulator (${scenarioKey})`,
-          email: `tracker_sim_${Date.now()}@test.org`
-        })
-      });
-      const data = await res.json().catch(() => ({}));
-      setSimResult({
-        scenario: titles[scenarioKey],
-        status: res.status,
-        correlationId,
-        error: data.error || 'Server error triggered'
-      });
-    } catch (e) {
-      setSimResult({
-        scenario: titles[scenarioKey],
-        status: 500,
-        correlationId,
-        error: e.message
-      });
-    } finally {
-      setSimLoading(false);
-    }
-  };
-
   const filteredIncidents = incidents.filter(inc => {
     if (filter === 'ALL') return true;
     return inc.status === filter;
@@ -94,10 +46,17 @@ export function IncidentsTable({
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap">
+          <button
+            onClick={onNavigateToOnboard}
+            className="text-xs font-semibold px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-lg transition shadow cursor-pointer"
+          >
+            + Onboard Application
+          </button>
+
           <span className="flex items-center gap-2 text-xs font-mono text-emerald-400 bg-emerald-950/40 border border-emerald-800/40 px-3 py-1.5 rounded-lg">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            Cron Active (Every 1 Min)
+            Per-App Crons Active ({applications.filter(a => a.status === 'ACTIVE').length})
           </span>
 
           <button
@@ -118,114 +77,6 @@ export function IncidentsTable({
         </div>
       </div>
 
-      {/* Multi-Function Fault Injection & Cascading Error Simulator Panel */}
-      <div className="w-full bg-slate-900/90 border border-emerald-500/30 rounded-xl p-4 mb-5 shadow-lg">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-          <div className="flex items-center gap-2">
-            <span className="text-emerald-400 font-bold text-sm flex items-center gap-2">
-              ⚡ Multi-Function Fault Injection & Cascading Error Simulator
-            </span>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-emerald-950/60 text-emerald-300 border border-emerald-800/40">
-              4-Layer Architecture
-            </span>
-          </div>
-          <span className="text-[11px] text-slate-400">
-            Fires to <code className="text-sky-300">kibana-demo-api:3013 /api/users</code>
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {/* Scenario 1 */}
-          <div className="bg-slate-950/70 border border-rose-500/30 rounded-lg p-3 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-bold text-rose-400">1. Catch-and-Rethrow Cascade</span>
-                <span className="text-[10px] font-bold bg-rose-500/20 text-rose-300 px-1.5 py-0.5 rounded">2 Errors</span>
-              </div>
-              <p className="text-[11px] text-slate-400 leading-relaxed mb-2">
-                Deepest layer (<code className="text-rose-300">user.helper.js</code>) throws DB error. Upper layer (<code className="text-rose-300">user.service.js</code>) catches it & logs symptom under same correlationId.
-              </p>
-            </div>
-            <button
-              onClick={() => triggerFault('cascade')}
-              disabled={simLoading}
-              className="w-full py-1.5 px-3 bg-gradient-to-r from-rose-600 to-rose-700 hover:from-rose-500 hover:to-rose-600 text-white rounded text-xs font-semibold shadow transition disabled:opacity-50 cursor-pointer"
-            >
-              {simLoading ? 'Triggering...' : 'Trigger Cascade ⚡'}
-            </button>
-          </div>
-
-          {/* Scenario 2 */}
-          <div className="bg-slate-950/70 border border-amber-500/30 rounded-lg p-3 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-bold text-amber-400">2. Silent Middleware Mutation</span>
-                <span className="text-[10px] font-bold bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded">Context Crash</span>
-              </div>
-              <p className="text-[11px] text-slate-400 leading-relaxed mb-2">
-                Middleware (<code className="text-amber-300">contextMiddleware.js</code>) mutates context without throwing. Downstream service crashes with TypeError reading user context.
-              </p>
-            </div>
-            <button
-              onClick={() => triggerFault('middleware')}
-              disabled={simLoading}
-              className="w-full py-1.5 px-3 bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 text-white rounded text-xs font-semibold shadow transition disabled:opacity-50 cursor-pointer"
-            >
-              {simLoading ? 'Triggering...' : 'Trigger Middleware Crash ⚡'}
-            </button>
-          </div>
-
-          {/* Scenario 3 */}
-          <div className="bg-slate-950/70 border border-purple-500/30 rounded-lg p-3 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs font-bold text-purple-400">3. Primary + Broken Cleanup</span>
-                <span className="text-[10px] font-bold bg-purple-500/20 text-purple-300 px-1.5 py-0.5 rounded">2 Distinct Bugs</span>
-              </div>
-              <p className="text-[11px] text-slate-400 leading-relaxed mb-2">
-                Service fails (Error #1). Inside catch, cleanup alert routine (<code className="text-purple-300">user.helper.js</code>) also fails (Error #2) under same correlationId.
-              </p>
-            </div>
-            <button
-              onClick={() => triggerFault('dual_bug')}
-              disabled={simLoading}
-              className="w-full py-1.5 px-3 bg-gradient-to-r from-purple-600 to-purple-700 hover:from-purple-500 hover:to-purple-600 text-white rounded text-xs font-semibold shadow transition disabled:opacity-50 cursor-pointer"
-            >
-              {simLoading ? 'Triggering...' : 'Trigger Dual Bug ⚡'}
-            </button>
-          </div>
-        </div>
-
-        {/* Live Feedback banner */}
-        {simResult && (
-          <div className="mt-3 p-3 rounded-lg bg-slate-950 border border-emerald-500/40 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div>
-              <div className="text-emerald-400 font-semibold mb-0.5">
-                ✓ Injected: {simResult.scenario} (HTTP {simResult.status})
-              </div>
-              <div className="text-slate-400 font-mono text-[11px]">
-                Correlation ID: <span className="text-sky-300">{simResult.correlationId}</span> &bull; Error: <span className="text-rose-400">{simResult.error}</span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleScanNow}
-                disabled={scanning}
-                className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-bold shadow text-xs transition cursor-pointer"
-              >
-                {scanning ? 'Scanning...' : '⚡ Scan with Gemini Now'}
-              </button>
-              <button
-                onClick={() => setSimResult(null)}
-                className="text-slate-500 hover:text-slate-300 text-xs px-2 py-1 cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-
       {/* Filter and stats bar */}
       <div className="w-full flex flex-wrap items-center justify-between gap-4 mb-4">
         <div className="flex items-center gap-2 text-xs">
@@ -239,6 +90,20 @@ export function IncidentsTable({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {/* Application Name Filter */}
+          <select
+            value={appFilter}
+            onChange={(e) => setAppFilter && setAppFilter(e.target.value)}
+            className="bg-slate-900 border border-slate-800 text-xs px-3 py-1.5 rounded-lg text-sky-300 font-medium focus:outline-none focus:border-sky-500 cursor-pointer"
+          >
+            <option value="ALL">All Applications</option>
+            {applications.map((app) => (
+              <option key={app.app_name} value={app.app_name}>
+                {app.display_name} ({app.app_name})
+              </option>
+            ))}
+          </select>
+
           {/* Status filters */}
           <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5 text-xs">
             {['ALL', 'OPEN', 'PR_RAISED', 'RESOLVED'].map((f) => (

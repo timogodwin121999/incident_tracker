@@ -3,6 +3,7 @@ import MarkdownRenderer from '../common/MarkdownRenderer.jsx';
 
 export function AiCodeReviewTab({
   aiReview,
+  aiReviewDetails,
   loadingReview,
   reviewError,
   reviewCached,
@@ -11,6 +12,7 @@ export function AiCodeReviewTab({
   onRegenerate,
   onOpenPrEditor
 }) {
+  const displayReview = aiReviewDetails?.review_markdown || aiReview;
   return (
     <div className="space-y-4">
       {/* Header with Google Gemini Badge & Model Selector */}
@@ -53,7 +55,7 @@ export function AiCodeReviewTab({
 
         {/* Action Buttons: Raise PR & Regenerate */}
         <div className="flex items-center gap-2">
-          {aiReview && (
+          {displayReview && (
             <button
               type="button"
               onClick={onOpenPrEditor}
@@ -97,9 +99,23 @@ export function AiCodeReviewTab({
             Retry Analysis
           </button>
         </div>
-      ) : aiReview ? (
-        <div className="p-5 bg-slate-950 border border-slate-800 rounded-xl shadow-xl space-y-4">
-          <MarkdownRenderer text={aiReview} />
+      ) : displayReview ? (
+        <div className="space-y-4">
+          {aiReviewDetails && (
+            <div className="p-4 bg-slate-900/90 border border-emerald-500/30 rounded-xl grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">PR Target File</div>
+                <div className="font-mono text-sky-300 break-all">{aiReviewDetails.fix_file_path || 'N/A'}</div>
+              </div>
+              <div className="md:col-span-2">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">PR-Ready Title (Saved in `incident_ai_reviews`)</div>
+                <div className="font-mono text-emerald-300 font-semibold">{aiReviewDetails.pr_title || 'N/A'}</div>
+              </div>
+            </div>
+          )}
+          <div className="p-5 bg-slate-950 border border-slate-800 rounded-xl shadow-xl space-y-4">
+            <MarkdownRenderer text={displayReview} />
+          </div>
         </div>
       ) : (
         <div className="py-16 text-center text-slate-400 space-y-3 bg-slate-950/40 border border-slate-800 rounded-xl p-8">

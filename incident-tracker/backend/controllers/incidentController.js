@@ -7,7 +7,7 @@ import { sendIncidentEmailAlert, getRecipientEmails } from '../services/emailSer
  */
 export async function getIncidents(req, res) {
   try {
-    const { status, limit = 50, offset = 0, search } = req.query;
+    const { status, app_name, limit = 50, offset = 0, search } = req.query;
     let query = 'SELECT * FROM incidents';
     const params = [];
     const conditions = [];
@@ -17,9 +17,14 @@ export async function getIncidents(req, res) {
       params.push(status);
     }
 
+    if (app_name && app_name !== 'ALL') {
+      conditions.push('(service_name = ? OR app_name = ?)');
+      params.push(app_name, app_name);
+    }
+
     if (search) {
-      conditions.push('(message LIKE ? OR service_name LIKE ? OR correlation_id LIKE ?)');
-      params.push(`%${search}%`, `%${search}%`, `%${search}%`);
+      conditions.push('(message LIKE ? OR service_name LIKE ? OR app_name LIKE ? OR correlation_id LIKE ?)');
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`, `%${search}%`);
     }
 
     if (conditions.length > 0) {
@@ -30,7 +35,11 @@ export async function getIncidents(req, res) {
     params.push(parseInt(limit, 10), parseInt(offset, 10));
 
     const [rows] = await pool.query(query, params);
-    const [countResult] = await pool.query('SELECT COUNT(*) as total FROM incidents');
+    const countQuery = conditions.length > 0
+      ? `SELECT COUNT(*) as total FROM incidents WHERE ${conditions.join(' AND ')}`
+      : 'SELECT COUNT(*) as total FROM incidents';
+    const countParams = params.slice(0, params.length - 2);
+    const [countResult] = await pool.query(countQuery, countParams);
 
     res.json({
       success: true,
@@ -57,7 +66,12 @@ export async function getIncidentById(req, res) {
       'SELECT id, incident_id, recipient, subject, status, message_id, error_message, sent_at FROM incident_emails WHERE incident_id = ? ORDER BY sent_at DESC',
       [req.params.id]
     );
+    const [aiReviews] = await pool.query(
+      'SELECT * FROM incident_ai_reviews WHERE incident_id = ? LIMIT 1',
+      [req.params.id]
+    );
     incident.emails = emails;
+    incident.ai_review_details = aiReviews[0] || null;
     res.json({ success: true, incident });
   } catch (err) {
     console.error('Error fetching incident:', err);
@@ -163,7 +177,7 @@ export async function getCorrelationLogs(req, res) {
         timestamp: src['@timestamp'],
         level: (src['log.level'] || src.level || 'info').toLowerCase(),
         method: method,
-        service: src['service.name'] || 'user-management-api',
+        service: src['service.name'] || 'network-operations',
         message: src.message || '',
         statusCode: src['http.response.status_code'] || null,
         durationMs: src.duration_ms || null,
@@ -205,7 +219,20 @@ export async function sendIncidentEmail(req, res) {
       return res.status(404).json({ success: false, error: 'Incident not found' });
     }
     const incident = rows[0];
-    const sendResult = await sendIncidentEmailAlert(incident);
+    const [aiReviews] = await pool.query(
+      'SELECT * FROM incident_ai_reviews WHERE incident_id = ? LIMIT 1',
+      [req.params.id]
+    );
+    const aiReview = aiReviews[0] || {};
+    const enrichedIncident = {
+      ...incident,
+      rootCause: aiReview.email_summary || aiReview.root_cause || null,
+      executionFlow: aiReview.execution_flow || null,
+      suggestedFix: aiReview.suggested_fix || null,
+      snippetFix: aiReview.snippet_fix || null,
+      fixFilePath: aiReview.fix_file_path || null
+    };
+    const sendResult = await sendIncidentEmailAlert(enrichedIncident);
     const [emails] = await pool.query(
       'SELECT id, incident_id, recipient, subject, status, message_id, error_message, sent_at FROM incident_emails WHERE incident_id = ? ORDER BY sent_at DESC',
       [req.params.id]
@@ -233,7 +260,7 @@ export async function testEmailAlert(req, res) {
 
     const payload = {
       id: req.body?.id || baseIncident?.id || 1,
-      serviceName: req.body?.serviceName || baseIncident?.service_name || 'user-management-api',
+      serviceName: req.body?.serviceName || baseIncident?.service_name || 'network-operations',
       correlationId: req.body?.correlationId || baseIncident?.correlation_id || ('manual-test-' + Date.now()),
       httpMethod: req.body?.httpMethod || baseIncident?.http_method || 'POST',
       urlPath: req.body?.urlPath || baseIncident?.url_path || '/api/simulate/post',

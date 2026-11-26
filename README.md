@@ -30,7 +30,8 @@ incident_tracker/                  <-- Root directory of project
 ├── .env.example                   <-- Template file
 ├── docker-compose.yml
 ├── incident-tracker/
-└── kibana-logging-demo/
+├── network-operations/
+└── payment-network/
 ```
 
 Copy the root `.env.example` template to create your `.env`:
@@ -86,30 +87,41 @@ All services run inside Docker under a unified network (`logging-net`):
 
 | Service | Container Name | Host Port | Technology | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
-| **Incident Tracker UI** | `incident-tracker-ui` | `3010` | React / Vite (Dev Server) | Minimal full-screen incident list & correlation log dialog modal |
-| **Incident Tracker API** | `incident-tracker-api` | `3011` | Node.js / Express | 1-minute cron scanner for past 1m errors; incidents REST API |
-| **Kibana Logging Demo UI** | `kibana-demo-ui` | `3012` | React / Vite (Dev Server) | User management UI & comprehensive GET/POST/PUT/DELETE error simulator |
-| **Kibana Logging Demo API**| `kibana-demo-api` | `3013` | Node.js / Express / Prisma | CRUD API + simulation routes emitting structured NDJSON logs |
-| **Filebeat** | `filebeat` | Internal | Beats 8.15.3 | Tails `app.log` and ships logs to Elasticsearch |
+| **Incident Tracker UI** | `incident-tracker-ui` | `3010` | React / Vite (Dev Server) | Minimal full-screen incident list, correlation logs, AI review, and application onboarding |
+| **Incident Tracker API** | `incident-tracker-api` | `3011` | Node.js / Express | Per-application cron scanner, incidents API, and application onboarding manager |
+| **Network Operations UI** | `network-operations-ui` | `3012` | React / Vite (Dev Server) | Network Operations UI with error simulation and cascading fault controls |
+| **Network Operations API**| `network-operations-api` | `3013` | Node.js / Express / Prisma | CRUD API + simulation routes emitting structured logs (`service.name: network-operations`) |
+| **Payment Network UI** | `payment-network-ui` | `3014` | React / Vite (Dev Server) | Payment Network UI with payment error simulation and cascading fault controls |
+| **Payment Network API**| `payment-network-api` | `3015` | Node.js / Express / Prisma | CRUD API + simulation routes emitting structured logs (`service.name: payment-network`) |
+| **Filebeat** | `filebeat` | Internal | Beats 8.15.3 | Tails log files from both applications and ships to Elasticsearch |
 | **Elasticsearch** | `elasticsearch` | `9200` | Elasticsearch 8.15.3 | Stores logs under index pattern `user-management-logs-*` |
-| **Kibana** | `kibana` | `5601` | Kibana 8.15.3 | Visual log dashboard & discover console |
-| **Elastic/Kibana Auto Setup** | `elastic-kibana-setup` | Internal (Run Once) | Node.js Script | Auto-creates index template & default Kibana Data View |
-| **MySQL Database** | `mysql` | `3306` | MySQL 8.0 | Houses application and incident tracker databases |
+| **Kibana** | `kibana` | `5601` | Kibana 8.15.3 | Visual log dashboard & discover console (**Audit Logs** Data View) |
+| **Elastic/Kibana Auto Setup** | `elastic-kibana-setup` | Internal (Run Once) | Node.js Script | Auto-creates index template & default Kibana Data View (**Audit Logs**) |
+| **MySQL Database** | `mysql` | `3306` | MySQL 8.0 | Houses databases: `network_operations`, `payment_network`, and `incident_tracker` |
 
 ---
 
 ## Databases
 
-Both databases reside in the single `mysql` container (credentials: `root` / `rootpassword`):
+Databases reside in the single `mysql` container (credentials: `root` / `rootpassword`):
 
-1. **`user_db`**:
-   - Used by: `kibana-demo-api`
-   - Managed via: Prisma (`prisma/schema.prisma`)
-   - Tables: `User`
+1. **`network_operations`**:
+   - Used by: `network-operations-api` (Port `3013`)
+   - Managed via: Prisma
+   - Tables: `users`
 
-2. **`incident_tracker`**:
-   - Used by: `incident-tracker-api`
-   - Tables: `incidents` (tracks deduplicated incidents per correlation ID, status `OPEN` / `RESOLVED`, stack traces, and raw logs)
+2. **`payment_network`**:
+   - Used by: `payment-network-api` (Port `3015`)
+   - Managed via: Prisma
+   - Tables: `users`
+
+3. **`incident_tracker`**:
+   - Used by: `incident-tracker-api` (Port `3011`)
+   - Tables:
+     - `applications` (tracks onboarded applications, GitHub repos, cron intervals, and live status)
+     - `incidents` (tracks deduplicated incidents per correlation ID, status `OPEN` / `RESOLVED`, stack traces, AI reviews, and code fixes)
+     - `incident_pull_requests` (tracks automated GitHub Pull Requests)
+     - `incident_emails` (tracks dispatched email alerts)
 
 ---
 
@@ -169,8 +181,11 @@ docker compose logs -f
 # View only Incident Tracker API logs
 docker compose logs -f incident-tracker-api
 
-# View only Kibana Demo API logs
-docker compose logs -f kibana-demo-api
+# View only Network Operations API logs
+docker compose logs -f network-operations-api
+
+# View only Payment Network API logs
+docker compose logs -f payment-network-api
 ```
 
 ### 5. Full Reset (Wipe Databases & Caches)
@@ -189,7 +204,9 @@ docker builder prune -f
 
 - **Incident Tracker UI**: [http://127.0.0.1:3010](http://127.0.0.1:3010)
 - **Incident Tracker API**: [http://127.0.0.1:3011/api/incidents](http://127.0.0.1:3011/api/incidents)
-- **Kibana Logging Demo UI**: [http://127.0.0.1:3012](http://127.0.0.1:3012)
-- **Kibana Logging Demo API**: [http://127.0.0.1:3013/api/users](http://127.0.0.1:3013/api/users)
-- **Kibana Console**: [http://127.0.0.1:5601](http://127.0.0.1:5601)
+- **Network Operations UI**: [http://127.0.0.1:3012](http://127.0.0.1:3012)
+- **Network Operations API**: [http://127.0.0.1:3013/api/users](http://127.0.0.1:3013/api/users)
+- **Payment Network UI**: [http://127.0.0.1:3014](http://127.0.0.1:3014)
+- **Payment Network API**: [http://127.0.0.1:3015/api/users](http://127.0.0.1:3015/api/users)
+- **Kibana Console (Discover - Audit Logs)**: [http://127.0.0.1:5601](http://127.0.0.1:5601)
 - **Elasticsearch API**: [http://127.0.0.1:9200](http://127.0.0.1:9200)

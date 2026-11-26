@@ -2,10 +2,14 @@ import React, { useState, useEffect } from 'react';
 import IncidentsTable from './components/IncidentsTable.jsx';
 import IncidentDetailsPage from './components/IncidentDetailsPage.jsx';
 import AutoFixPage from './components/AutoFixPage.jsx';
+import OnboardApplicationPage from './components/OnboardApplicationPage.jsx';
 import PrEditorModal from './components/modals/PrEditorModal.jsx';
 
 export function App() {
   const [incidents, setIncidents] = useState([]);
+  const [applications, setApplications] = useState([]);
+  const [appFilter, setAppFilter] = useState('ALL');
+  const [showOnboardPage, setShowOnboardPage] = useState(false);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [activeIncident, setActiveIncident] = useState(null);
@@ -24,6 +28,7 @@ export function App() {
 
   // AI Review State
   const [aiReview, setAiReview] = useState(null);
+  const [aiReviewDetails, setAiReviewDetails] = useState(null);
   const [loadingReview, setLoadingReview] = useState(false);
   const [reviewError, setReviewError] = useState(null);
   const [reviewCached, setReviewCached] = useState(false);
@@ -33,6 +38,7 @@ export function App() {
   const [showPrModal, setShowPrModal] = useState(false);
   const [prCode, setPrCode] = useState('');
   const [prTitle, setPrTitle] = useState('');
+  const [prDescription, setPrDescription] = useState('');
   const [prBranch, setPrBranch] = useState('');
   const [prDiffView, setPrDiffView] = useState('editor');
   const [raisingPr, setRaisingPr] = useState(false);
@@ -51,12 +57,30 @@ export function App() {
   const [sendingEmail, setSendingEmail] = useState(false);
   const [emailAlertMsg, setEmailAlertMsg] = useState(null);
 
+  // 0. Fetch Onboarded Applications
+  const fetchApplications = async () => {
+    try {
+      const res = await fetch('/api/applications');
+      const data = await res.json();
+      if (data.success) {
+        setApplications(data.applications || []);
+      }
+    } catch (err) {
+      console.error('Error fetching applications:', err);
+    }
+  };
+
+  useEffect(() => {
+    fetchApplications();
+  }, []);
+
   // 1. Fetch Incidents
   const fetchIncidents = async () => {
     try {
       setLoading(true);
       const params = new URLSearchParams({
         status: filter,
+        app_name: appFilter,
         limit,
         offset: (page - 1) * limit,
         search
@@ -76,13 +100,13 @@ export function App() {
 
   useEffect(() => {
     fetchIncidents();
-  }, [filter, page, limit, search]);
+  }, [filter, appFilter, page, limit, search]);
 
   // Periodic polling every 30 seconds for new incidents
   useEffect(() => {
     const interval = setInterval(fetchIncidents, 30000);
     return () => clearInterval(interval);
-  }, [filter, page, limit, search]);
+  }, [filter, appFilter, page, limit, search]);
 
   // When activeIncident changes, reset tab to 'details' and fetch correlation logs
   useEffect(() => {
@@ -119,15 +143,30 @@ export function App() {
   // Synchronize AI review and PRs when active incident changes
   useEffect(() => {
     setAiReview(null);
+    setAiReviewDetails(null);
     setReviewError(null);
     setReviewCached(false);
     setPrResult(null);
     setPrError(null);
     if (activeIncident) {
-      if (activeIncident.ai_review) {
-        setAiReview(activeIncident.ai_review);
+      if (activeIncident.ai_review_details) {
+        setAiReviewDetails(activeIncident.ai_review_details);
+        setAiReview(activeIncident.ai_review_details.review_markdown);
         setReviewCached(true);
-        setSelectedModel(activeIncident.ai_review_model || 'gemini-2.5-flash-lite');
+        setSelectedModel(activeIncident.ai_review_details.model_used || 'gemini-2.5-flash');
+      } else {
+        // Fetch full incident details + incident_ai_reviews row
+        fetch(`/api/incidents/${activeIncident.id}`)
+          .then(res => res.json())
+          .then(data => {
+            if (data.success && data.incident?.ai_review_details) {
+              setAiReviewDetails(data.incident.ai_review_details);
+              setAiReview(data.incident.ai_review_details.review_markdown);
+              setReviewCached(true);
+              setSelectedModel(data.incident.ai_review_details.model_used || 'gemini-2.5-flash');
+            }
+          })
+          .catch(() => {});
       }
       fetchIncidentPrs(activeIncident.id, false);
       fetchIncidentEmails(activeIncident.id);
@@ -148,9 +187,17 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [activeIncident]);
 
-  // Handle direct navigation to /details/:id, /autofix/:id and browser popstate (back/forward)
+  // Handle direct navigation to /onboard, /details/:id, /autofix/:id and browser popstate (back/forward)
   useEffect(() => {
     const handleUrlRoute = async () => {
+      if (window.location.pathname.match(/^\/(onboard|applications)/i)) {
+        setShowOnboardPage(true);
+        setAutofixIncidentId(null);
+        setActiveIncident(null);
+        return;
+      }
+      setShowOnboardPage(false);
+
       const autofixMatch = window.location.pathname.match(/^\/autofix\/(\d+)/i);
       if (autofixMatch) {
         setAutofixIncidentId(autofixMatch[1]);
@@ -213,9 +260,10 @@ export function App() {
       });
       const data = await res.json();
       if (data.success) {
-        setAiReview(data.review);
+        setAiReview(data.aiReview || data.review);
+        if (data.aiReviewDetails) setAiReviewDetails(data.aiReviewDetails);
         setReviewCached(data.cached || false);
-        if (data.model) setSelectedModel(data.model);
+        if (data.modelUsed || data.model) setSelectedModel(data.modelUsed || data.model);
       } else {
         setReviewError(data.error || 'Failed to generate review');
       }
@@ -291,33 +339,48 @@ export function App() {
     }
   };
 
-  // Open PR Editor Modal with AI fix preloaded
+  // Open PR Editor Modal with full AI fix & PR description preloaded from incident_ai_reviews
   const handleOpenPrEditor = () => {
     if (!activeIncident) return;
     const defaultBranch = `fix/inc-${activeIncident.id}-${activeIncident.http_method?.toLowerCase() || 'fix'}-${Date.now().toString().slice(-4)}`;
-    const defaultTitle = `fix(inc-${activeIncident.id}): resolve ${activeIncident.http_method || ''} error in ${codeData?.fileName || 'code'}`;
+    const defaultTitle =
+      aiReviewDetails?.pr_title ||
+      `fix(inc-${activeIncident.id}): resolve ${activeIncident.http_method || ''} error in ${codeData?.fileName || 'code'}`;
+    const defaultDesc =
+      aiReviewDetails?.pr_description ||
+      `## Automated Fix for Incident INC-${activeIncident.id}
+
+### Incident Summary
+- **Incident ID:** INC-${activeIncident.id}
+- **Service:** \`${activeIncident.service_name}\`
+- **Method:** \`${activeIncident.http_method}\`
+- **Error:** ${activeIncident.error_message || activeIncident.message}
+- **File:** \`${codeData?.repoPath || aiReviewDetails?.fix_file_path || ''}\` (Line #${codeData?.targetLine || 1})
+
+### AI Review & Code Analysis
+${aiReviewDetails?.review_markdown || aiReview || 'No formal AI review generated.'}
+
+---
+*Created via Incident Tracker AI Agent*`;
+
     setPrBranch(defaultBranch);
     setPrTitle(defaultTitle);
+    setPrDescription(defaultDesc);
     setPrResult(null);
     setPrError(null);
 
-    // Preload file content with AI fix if available
-    let baseCode = codeData?.fullContent || '';
-    if (aiReview && codeData?.fullContent) {
+    // Preload full patched file from incident_ai_reviews if available
+    let baseCode = aiReviewDetails?.fix_new_code || codeData?.fullContent || '';
+    if (!aiReviewDetails?.fix_new_code && aiReviewDetails?.fix_target_code && aiReviewDetails?.fix_replacement_code && baseCode.includes(aiReviewDetails.fix_target_code)) {
+      baseCode = baseCode.replace(aiReviewDetails.fix_target_code, aiReviewDetails.fix_replacement_code);
+    } else if (!aiReviewDetails?.fix_new_code && aiReview && codeData?.fullContent) {
       const codeMatch = aiReview.match(/```(?:javascript|js)?\n([\s\S]*?)```/);
       if (codeMatch && codeMatch[1]) {
         const cleanFix = codeMatch[1].trim();
         const lines = baseCode.split('\n');
         const targetLine = codeData.targetLine || 1;
         const targetIdx = Math.max(0, Math.min(targetLine - 1, lines.length - 1));
-
-        const replacementBlock = [
-          `// [INCIDENT-FIX-START] INC-${activeIncident.id}: Automated fix suggested via Google Gemini`,
-          cleanFix,
-          `// [INCIDENT-FIX-END]`
-        ].join('\n');
-
-        lines.splice(targetIdx, 1, replacementBlock);
+        lines.splice(targetIdx, 1, cleanFix);
         baseCode = lines.join('\n');
       }
     }
@@ -338,24 +401,11 @@ export function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          filePath: codeData.repoPath,
+          filePath: aiReviewDetails?.fix_file_path || codeData.repoPath,
           fileContent: prCode,
           branchName: prBranch,
           prTitle: prTitle,
-          prDescription: `## Automated Fix for Incident INC-${activeIncident.id}
-
-### Incident Summary
-- **Incident ID:** INC-${activeIncident.id}
-- **Service:** \`${activeIncident.service_name}\`
-- **Method:** \`${activeIncident.http_method}\`
-- **Error:** ${activeIncident.error_message || activeIncident.message}
-- **File:** \`${codeData.repoPath}\` (Line #${codeData.targetLine})
-
-### AI Review & Recommendations
-${aiReview || 'No formal AI review generated.'}
-
----
-*Created via Incident Tracker AI Agent*`
+          prDescription: prDescription
         })
       });
 
@@ -435,10 +485,17 @@ ${aiReview || 'No formal AI review generated.'}
       let rawPath = match[1].replace(/\\/g, '/');
       const funcMatch = st.match(/at (?:async )?([a-zA-Z0-9_\$<>.]+)\s+\(/);
       let repoPath = rawPath;
-      if (repoPath.startsWith('user-management-api/')) {
-        repoPath = 'kibana-logging-demo/backend/' + repoPath.replace(/^user-management-api\//, '');
+      const appFolder = `${incident.service_name || incident.app_name || 'network-operations'}/backend/`;
+      if (repoPath.startsWith('file:///app/')) {
+        repoPath = appFolder + repoPath.replace(/^file:\/\/\/app\//, '');
       } else if (repoPath.startsWith('/app/')) {
-        repoPath = 'kibana-logging-demo/backend/' + repoPath.replace(/^\/app\//, '');
+        repoPath = appFolder + repoPath.replace(/^\/app\//, '');
+      } else if (repoPath.startsWith('network-operations/')) {
+        repoPath = 'network-operations/backend/' + repoPath.replace(/^network-operations\//, '');
+      } else if (repoPath.startsWith('payment-network/')) {
+        repoPath = 'payment-network/backend/' + repoPath.replace(/^payment-network\//, '');
+      } else if (repoPath.startsWith('user-management-api/')) {
+        repoPath = appFolder + repoPath.replace(/^user-management-api\//, '');
       }
       return {
         repoPath,
@@ -465,11 +522,43 @@ ${aiReview || 'No formal AI review generated.'}
     );
   }
 
+  if (showOnboardPage) {
+    return (
+      <div className="w-full min-h-screen bg-slate-950 text-slate-100 font-sans">
+        <OnboardApplicationPage
+          applications={applications}
+          onRefreshApps={fetchApplications}
+          onBackToIncidents={() => {
+            setShowOnboardPage(false);
+            window.history.pushState(null, '', '/');
+            fetchIncidents();
+          }}
+          onFilterIncidentsByApp={(appName) => {
+            setAppFilter(appName);
+            setPage(1);
+            setShowOnboardPage(false);
+            window.history.pushState(null, '', '/');
+          }}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="w-full min-h-screen bg-slate-950 text-slate-100 font-sans">
       {!activeIncident ? (
         <IncidentsTable
           incidents={incidents}
+          applications={applications}
+          appFilter={appFilter}
+          setAppFilter={(val) => {
+            setAppFilter(val);
+            setPage(1);
+          }}
+          onNavigateToOnboard={() => {
+            setShowOnboardPage(true);
+            window.history.pushState(null, '', '/onboard');
+          }}
           loading={loading}
           scanning={scanning}
           filter={filter}
@@ -501,6 +590,7 @@ ${aiReview || 'No formal AI review generated.'}
           codeData={codeData}
           loadingCode={loadingCode}
           aiReview={aiReview}
+          aiReviewDetails={aiReviewDetails}
           loadingReview={loadingReview}
           reviewError={reviewError}
           reviewCached={reviewCached}

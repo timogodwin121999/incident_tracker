@@ -76,23 +76,36 @@ export async function createPullRequestWithFix({
   fileContent,
   branchName,
   prTitle,
-  prDescription
+  prDescription,
+  repoFullName,
+  baseBranchName
 }) {
   if (!GITHUB_TOKEN) {
     throw new Error('GITHUB_TOKEN is not configured.');
   }
 
+  let targetOwner = GITHUB_OWNER;
+  let targetRepo = GITHUB_REPO;
+  if (repoFullName && repoFullName.includes('/')) {
+    const [o, r] = repoFullName.split('/');
+    if (o && r) {
+      targetOwner = o.trim();
+      targetRepo = r.trim();
+    }
+  }
+  const targetBaseBranch = baseBranchName || GITHUB_BRANCH || 'main';
+
   const ghHeaders = getGitHubHeaders();
 
   // 1. Get SHA of base branch
   const baseRefRes = await fetch(
-    `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/git/ref/heads/${GITHUB_BRANCH}`,
+    `https://api.github.com/repos/${targetOwner}/${targetRepo}/git/ref/heads/${targetBaseBranch}`,
     { headers: ghHeaders }
   );
 
   if (!baseRefRes.ok) {
     const errText = await baseRefRes.text();
-    throw new Error(`Failed to fetch base branch ref: ${errText}`);
+    throw new Error(`Failed to fetch base branch ref (${targetOwner}/${targetRepo}@${targetBaseBranch}): ${errText}`);
   }
 
   const baseRefData = await baseRefRes.json();
@@ -103,7 +116,7 @@ export async function createPullRequestWithFix({
   const targetBranch = (branchName || `fix/inc-${incident.id}-${timestamp}`).trim().replace(/[^a-zA-Z0-9_\-\/]/g, '-');
 
   // 3. Create the new branch from base branch
-  const createBranchRes = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/git/refs`, {
+  const createBranchRes = await fetch(`https://api.github.com/repos/${targetOwner}/${targetRepo}/git/refs`, {
     method: 'POST',
     headers: ghHeaders,
     body: JSON.stringify({
@@ -119,7 +132,7 @@ export async function createPullRequestWithFix({
 
   // 4. Check existing file SHA in target branch and ensure file has actual changes
   const fileRes = await fetch(
-    `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${filePath}?ref=${targetBranch}`,
+    `https://api.github.com/repos/${targetOwner}/${targetRepo}/contents/${filePath}?ref=${targetBranch}`,
     { headers: ghHeaders }
   );
 
@@ -142,7 +155,7 @@ export async function createPullRequestWithFix({
   // 5. Commit updated file content
   const commitMsg = prTitle ? `fix: ${prTitle}` : `fix(inc-${incident.id}): resolve ${incident.message?.slice(0, 50) || 'error'}`;
   const updateFileRes = await fetch(
-    `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${filePath}`,
+    `https://api.github.com/repos/${targetOwner}/${targetRepo}/contents/${filePath}`,
     {
       method: 'PUT',
       headers: ghHeaders,
@@ -166,7 +179,7 @@ export async function createPullRequestWithFix({
 
 ### 📋 Overview
 - **Incident ID:** INC-${incident.id}
-- **Service:** \`${incident.service_name || 'user-management-api'}\`
+- **Service:** \`${incident.service_name || 'network-operations'}\`
 - **Method:** \`${incident.http_method || 'N/A'}\`
 - **Error:** ${incident.message || 'N/A'}
 
@@ -175,13 +188,13 @@ Automated fix proposed via Incident Tracker AI Code Review and reviewed by the e
 
 *Created via Incident Tracker AI Agent.*`;
 
-  const prRes = await fetch(`https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/pulls`, {
+  const prRes = await fetch(`https://api.github.com/repos/${targetOwner}/${targetRepo}/pulls`, {
     method: 'POST',
     headers: ghHeaders,
     body: JSON.stringify({
       title: finalPrTitle,
       head: targetBranch,
-      base: GITHUB_BRANCH,
+      base: targetBaseBranch,
       body: finalPrBody
     })
   });
@@ -198,7 +211,7 @@ Automated fix proposed via Incident Tracker AI Code Review and reviewed by the e
     prUrl: prData.html_url,
     title: finalPrTitle,
     targetBranch,
-    baseBranch: GITHUB_BRANCH,
+    baseBranch: targetBaseBranch,
     filePath
   };
 }

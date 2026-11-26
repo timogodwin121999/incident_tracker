@@ -44,7 +44,7 @@ app.use((err, req, res, next) => {
 // Start Server
 async function startServer() {
   await initDb();
-  startLogScannerCron();
+  await startLogScannerCron();
 
   app.listen(PORT, () => {
     console.log(`[Server] Incident Tracker API listening strictly on http://localhost:${PORT}`);

@@ -21,6 +21,7 @@ export function IncidentDetailsPage({
   codeData,
   loadingCode,
   aiReview,
+  aiReviewDetails,
   loadingReview,
   reviewError,
   reviewCached,
@@ -227,6 +228,7 @@ export function IncidentDetailsPage({
           {modalTab === 'code_review' && (
             <AiCodeReviewTab
               aiReview={aiReview}
+              aiReviewDetails={aiReviewDetails}
               loadingReview={loadingReview}
               reviewError={reviewError}
               reviewCached={reviewCached}

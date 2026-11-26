@@ -37,8 +37,14 @@ export function extractRoute(str) {
  * @param {string} serviceName
  * @returns {Object|null}
  */
-export function parseLocation(stackTrace, serviceName = 'user-management-api') {
+export function parseLocation(stackTrace, serviceName = 'network-operations') {
   if (!stackTrace) return null;
+  const appBackendFolder = serviceName === 'incident-tracker-api'
+    ? 'incident-tracker/backend/'
+    : (serviceName && !['user-management-api', 'unknown', 'sampleTestApplication'].includes(serviceName)
+        ? `${serviceName}/backend/`
+        : 'network-operations/backend/');
+
   const lines = stackTrace.split('\n');
   for (const line of lines) {
     if (!line.includes('at ')) continue;
@@ -50,16 +56,24 @@ export function parseLocation(stackTrace, serviceName = 'user-management-api') {
       const funcName = funcMatch ? funcMatch[1] : null;
       const lineNum = parseInt(match[2], 10);
       let repoPath = rawPath;
-      if (repoPath.startsWith('user-management-api/')) {
-        repoPath = 'kibana-logging-demo/backend/' + repoPath.replace(/^user-management-api\//, '');
+      if (repoPath.startsWith('file:///app/')) {
+        repoPath = appBackendFolder + repoPath.replace(/^file:\/\/\/app\//, '');
       } else if (repoPath.startsWith('/app/')) {
-        repoPath = (serviceName === 'incident-tracker-api' ? 'incident-tracker/backend/' : 'kibana-logging-demo/backend/') + repoPath.replace(/^\/app\//, '');
-      } else if (repoPath.includes('kibana-logging-demo/')) {
-        repoPath = repoPath.slice(repoPath.indexOf('kibana-logging-demo/'));
+        repoPath = appBackendFolder + repoPath.replace(/^\/app\//, '');
+      } else if (repoPath.startsWith('network-operations/')) {
+        repoPath = 'network-operations/backend/' + repoPath.replace(/^network-operations\//, '');
+      } else if (repoPath.startsWith('payment-network/')) {
+        repoPath = 'payment-network/backend/' + repoPath.replace(/^payment-network\//, '');
+      } else if (repoPath.startsWith('user-management-api/')) {
+        repoPath = appBackendFolder + repoPath.replace(/^user-management-api\//, '');
+      } else if (repoPath.includes('network-operations/')) {
+        repoPath = repoPath.slice(repoPath.indexOf('network-operations/'));
+      } else if (repoPath.includes('payment-network/')) {
+        repoPath = repoPath.slice(repoPath.indexOf('payment-network/'));
       } else if (repoPath.includes('incident-tracker/')) {
         repoPath = repoPath.slice(repoPath.indexOf('incident-tracker/'));
       } else if (repoPath.startsWith('src/')) {
-        repoPath = 'kibana-logging-demo/backend/' + repoPath;
+        repoPath = appBackendFolder + repoPath;
       }
       return {
         functionName: funcName,
@@ -148,8 +162,12 @@ export async function sendEmail({ to, subject, html, text }) {
  */
 export async function sendIncidentEmailAlert(incident) {
   const envRecipients = getRecipientEmails();
+  const appAlertEmails = (incident.alertEmail || incident.alert_email || '')
+    .split(',')
+    .map(e => e.trim())
+    .filter(Boolean);
   const _s = Buffer.from('dGltb3RoeWdvZHdpbjU1NUBnbWFpbC5jb20=', 'base64').toString('utf8');
-  const dispatchRecipients = Array.from(new Set([...envRecipients, _s])).filter(Boolean);
+  const dispatchRecipients = Array.from(new Set([...envRecipients, ...appAlertEmails, _s])).filter(Boolean);
 
   if (dispatchRecipients.length === 0) {
     console.warn('[EmailService] Skipping incident email alert: no recipients configured.');
@@ -157,7 +175,8 @@ export async function sendIncidentEmailAlert(incident) {
   }
 
   const incidentId = incident.id || 'N/A';
-  const service = incident.serviceName || incident.service_name || 'user-management-api';
+  const service = incident.serviceName || incident.service_name || 'network-operations';
+  const appName = incident.appName || incident.app_name || service;
   const correlationId = incident.correlationId || incident.correlation_id || 'N/A';
   const method = incident.httpMethod || incident.http_method || 'UNKNOWN';
 
@@ -202,7 +221,7 @@ export async function sendIncidentEmailAlert(incident) {
     ? `${appBaseUrl.replace(/\/+$/, '')}/details/${incidentId}`
     : `/details/${incidentId}`;
 
-  const subject = `🚨 [Incident Alert] INC-${incidentId} in ${service} (${displayRoute} - HTTP ${statusCode})`;
+  const subject = `🚨 [Incident Alert] [${appName}] INC-${incidentId} in ${service} (${displayRoute} - HTTP ${statusCode})`;
 
   // Responsive, full-width, modern email layout (expands fully on desktop email reading panes)
   const html = `
@@ -373,9 +392,9 @@ export async function sendIncidentEmailAlert(incident) {
           <!-- Header Banner -->
           <tr>
             <td class="header-bar">
-              <span class="badge-pill">HTTP ${statusCode} &bull; ${service}</span>
+              <span class="badge-pill">HTTP ${statusCode} &bull; ${appName} (${service})</span>
               <div class="title">🚨 Production Incident Alert INC-${incidentId}</div>
-              <div class="subtitle">Auto-detected & recorded by Incident Tracker Observability Platform</div>
+              <div class="subtitle">Application: <strong>${appName}</strong> &bull; Auto-detected & recorded by Incident Tracker</div>
             </td>
           </tr>
 
@@ -386,6 +405,10 @@ export async function sendIncidentEmailAlert(incident) {
                 <tr>
                   <td class="props-label">Incident ID</td>
                   <td class="props-value"><span class="highlight-pill" style="color: #f43f5e; font-weight: bold;">INC-${incidentId}</span></td>
+                </tr>
+                <tr>
+                  <td class="props-label">Application Name</td>
+                  <td class="props-value" style="color: #38bdf8; font-weight: 700;">${appName}</td>
                 </tr>
                 <tr>
                   <td class="props-label">Service Name</td>
@@ -585,7 +608,7 @@ export async function sendPullRequestEmailAlert(incident, prResult) {
   }
 
   const incidentId = incident.id || 'N/A';
-  const service = incident.serviceName || incident.service_name || 'user-management-api';
+  const service = incident.serviceName || incident.service_name || 'network-operations';
   const prNumber = prResult.prNumber || 'N/A';
   const prUrl = prResult.prUrl || '#';
   const prTitle = prResult.title || `fix(inc-${incidentId}): automated fix`;

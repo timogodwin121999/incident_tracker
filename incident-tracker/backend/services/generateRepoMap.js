@@ -181,13 +181,14 @@ export function getAllSourceFiles(dir, extensions = ['.js']) {
 /**
  * Generate full REPO_MAP.md content
  */
-export function buildRepoMap(dir) {
+export function buildRepoMap(dir, pathPrefix = '') {
+  const cleanPrefix = pathPrefix ? pathPrefix.replace(/\/+$/, '') + '/' : '';
   const tree = generateDirectoryTree(dir);
   const routes = extractRoutes(dir);
   const exportsList = extractExports(dir);
   const commits = getLastCommits(dir, 5);
 
-  let md = '# REPOSITORY MAP\n\n';
+  let md = cleanPrefix ? `# MODULE MAP: ${pathPrefix}\n\n` : '# REPOSITORY MAP\n\n';
 
   md += '## 1. Directory Structure\n```text\n';
   md += tree || '(empty)\n';
@@ -198,7 +199,7 @@ export function buildRepoMap(dir) {
     md += '| Method | Route Path | Handler / Scope | File |\n';
     md += '|---|---|---|---|\n';
     for (const r of routes) {
-      md += `| \`${r.method}\` | \`${r.path}\` | \`${r.handler}\` | \`${r.file}\` |\n`;
+      md += `| \`${r.method}\` | \`${r.path}\` | \`${r.handler}\` | \`${cleanPrefix}${r.file}\` |\n`;
     }
   } else {
     md += '_No express routes detected._\n';
@@ -208,7 +209,7 @@ export function buildRepoMap(dir) {
   md += '## 3. Exported Functions & Modules\n\n';
   if (exportsList.length > 0) {
     for (const item of exportsList) {
-      md += `- **\`${item.file}\`**\n`;
+      md += `- **\`${cleanPrefix}${item.file}\`**\n`;
       for (const s of item.symbols) {
         md += `  - \`${s}\`\n`;
       }
@@ -218,8 +219,10 @@ export function buildRepoMap(dir) {
   }
   md += '\n';
 
-  md += '## 4. Last 5 Commits\n\n';
-  md += commits ? `${commits}\n\n` : '_No commit history._\n\n';
+  if (!cleanPrefix) {
+    md += '## 4. Last 5 Commits\n\n';
+    md += commits ? `${commits}\n\n` : '_No commit history._\n\n';
+  }
 
   return md;
 }
@@ -227,7 +230,8 @@ export function buildRepoMap(dir) {
 /**
  * Pack clean source files into CODE_BUNDLE.txt
  */
-export function packCodeBundle(dir) {
+export function packCodeBundle(dir, pathPrefix = '') {
+  const cleanPrefix = pathPrefix ? pathPrefix.replace(/\/+$/, '') + '/' : '';
   const allowedExts = ['.js', '.mjs', '.sql', '.prisma', '.env.example'];
   const files = getAllSourceFiles(dir, allowedExts);
 
@@ -241,7 +245,7 @@ export function packCodeBundle(dir) {
 
   let bundle = '';
   for (const file of relevantFiles) {
-    const relativePath = path.relative(dir, file).replace(/\\/g, '/');
+    const relativePath = cleanPrefix + path.relative(dir, file).replace(/\\/g, '/');
     let content = '';
     try {
       content = fs.readFileSync(file, 'utf-8');

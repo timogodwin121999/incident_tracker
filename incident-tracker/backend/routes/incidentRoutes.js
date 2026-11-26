@@ -18,6 +18,13 @@ import {
   autoFixIncident,
   directAutoFixIncident
 } from '../controllers/codeReviewController.js';
+import {
+  getApplications,
+  createApplication,
+  updateApplication,
+  triggerApplicationScan,
+  deleteApplication
+} from '../controllers/applicationController.js';
 
 const router = Router();
 
@@ -56,5 +63,12 @@ router.get('/incidents/:id/prs', getIncidentPrs);
 // Autonomous Auto-Fix & Automatic PR Creation
 router.get('/incidents/:id/autofix-direct', directAutoFixIncident);
 router.post('/incidents/:id/autofix', autoFixIncident);
+
+// Application Onboarding & Cron Management
+router.get('/applications', getApplications);
+router.post('/applications', createApplication);
+router.patch('/applications/:id', updateApplication);
+router.post('/applications/:id/scan', triggerApplicationScan);
+router.delete('/applications/:id', deleteApplication);
 
 export default router;

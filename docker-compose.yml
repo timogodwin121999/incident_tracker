@@ -66,7 +66,7 @@ services:
     restart: "no"
     working_dir: /app
     volumes:
-      - ./kibana-logging-demo/scripts/setup-elastic.js:/app/setup-elastic.js:ro
+      - ./network-operations/scripts/setup-elastic.js:/app/setup-elastic.js:ro
     environment:
       - ELASTICSEARCH_URL=http://elasticsearch:9200
       - KIBANA_URL=http://kibana:5601
@@ -109,8 +109,9 @@ services:
     user: root
     command: ["filebeat", "-e", "--strict.perms=false"]
     volumes:
-      - ./kibana-logging-demo/filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
-      - ./kibana-logging-demo/backend/logs:/usr/share/filebeat/logs:ro
+      - ./network-operations/filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - ./network-operations/backend/logs:/usr/share/filebeat/network-logs:ro
+      - ./payment-network/backend/logs:/usr/share/filebeat/payment-logs:ro
     networks:
       - logging-net
     depends_on:
@@ -119,51 +120,98 @@ services:
     restart: unless-stopped
 
   # ----------------------------------------------------
-  # Application 1: Kibana Logging Demo (API & UI)
+  # Application 1: Network Operations (API & UI)
   # ----------------------------------------------------
-  kibana-demo-api:
+  network-operations-api:
     build:
-      context: ./kibana-logging-demo/backend
+      context: ./network-operations/backend
       dockerfile: Dockerfile
-    container_name: kibana-demo-api
+    container_name: network-operations-api
     restart: unless-stopped
     ports:
       - "127.0.0.1:3013:3013"
     environment:
       - PORT=3013
       - NODE_ENV=development
-      - DATABASE_URL=mysql://root:rootpassword@mysql:3306/user_db
+      - DATABASE_URL=mysql://root:rootpassword@mysql:3306/network_operations
       - LOG_LEVEL=info
-      - SERVICE_NAME=user-management-api
+      - SERVICE_NAME=network-operations
       - LOG_FILE_PATH=/app/logs/app.log
     volumes:
-      - ./kibana-logging-demo/backend/logs:/app/logs
-      - ./kibana-logging-demo/backend/src:/app/src
-      - ./kibana-logging-demo/backend/scripts:/app/scripts
+      - ./network-operations/backend/logs:/app/logs
+      - ./network-operations/backend/src:/app/src
+      - ./network-operations/backend/scripts:/app/scripts
     networks:
       - logging-net
     depends_on:
       mysql:
         condition: service_healthy
 
-  kibana-demo-ui:
+  network-operations-ui:
     build:
-      context: ./kibana-logging-demo/frontend
+      context: ./network-operations/frontend
       dockerfile: Dockerfile
-    container_name: kibana-demo-ui
+    container_name: network-operations-ui
     restart: unless-stopped
     ports:
       - "127.0.0.1:3012:3012"
     environment:
       - VITE_PORT=3012
       - VITE_HOST=0.0.0.0
-      - VITE_API_TARGET=http://kibana-demo-api:3013
+      - VITE_API_TARGET=http://network-operations-api:3013
     networks:
       - logging-net
     volumes:
-      - ./kibana-logging-demo/frontend/src:/app/src
+      - ./network-operations/frontend/src:/app/src
     depends_on:
-      - kibana-demo-api
+      - network-operations-api
+
+  # ----------------------------------------------------
+  # Application 2: Payment Network (API & UI)
+  # ----------------------------------------------------
+  payment-network-api:
+    build:
+      context: ./payment-network/backend
+      dockerfile: Dockerfile
+    container_name: payment-network-api
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3015:3015"
+    environment:
+      - PORT=3015
+      - NODE_ENV=development
+      - DATABASE_URL=mysql://root:rootpassword@mysql:3306/payment_network
+      - LOG_LEVEL=info
+      - SERVICE_NAME=payment-network
+      - LOG_FILE_PATH=/app/logs/app.log
+    volumes:
+      - ./payment-network/backend/logs:/app/logs
+      - ./payment-network/backend/src:/app/src
+      - ./payment-network/backend/scripts:/app/scripts
+    networks:
+      - logging-net
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  payment-network-ui:
+    build:
+      context: ./payment-network/frontend
+      dockerfile: Dockerfile
+    container_name: payment-network-ui
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3014:3014"
+    environment:
+      - VITE_PORT=3014
+      - VITE_HOST=0.0.0.0
+      - VITE_API_TARGET=http://payment-network-api:3015
+    networks:
+      - logging-net
+    volumes:
+      - ./payment-network/frontend/src:/app/src
+    depends_on:
+      - payment-network-api
 
   # ----------------------------------------------------
   # Application 2: Incident Tracker (API & UI)
@@ -185,6 +233,7 @@ services:
       - DB_PASSWORD=rootpassword
       - DB_NAME=incident_tracker
       - ELASTICSEARCH_URL=http://elasticsearch:9200
+      - KIBANA_URL=http://kibana:5601
       - GITHUB_OWNER=${GITHUB_OWNER}
       - GITHUB_REPO=${GITHUB_REPO}
       - GITHUB_BRANCH=${GITHUB_BRANCH}
@@ -197,8 +246,11 @@ services:
       - EMAIL_TO=${EMAIL_TO}
       - APP_BASE_URL=${APP_BASE_URL}
       - LOCAL_REPO_DIR=/app/local-repo-mirror
+      - WORKSPACE_DIR=/app/workspace
     volumes:
       - ./local-repo-mirror:/app/local-repo-mirror
+      - ./network-operations:/app/workspace/network-operations:ro
+      - ./payment-network:/app/workspace/payment-network:ro
     networks:
       - logging-net
     depends_on:

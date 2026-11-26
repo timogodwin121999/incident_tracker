@@ -2,13 +2,34 @@ import cron from 'node-cron';
 import pool from '../config/db.js';
 import { syncAndMapRepo, getCachedRepoContext } from './repoSyncService.js';
 import { sanitizeObject, formatChronologicalTimeline } from './logSanitizer.js';
-import { analyzeIncidentWithGemini } from './geminiStructuredService.js';
+import { analyzeIncidentWithGemini, saveIncidentAiReview } from './geminiStructuredService.js';
 import { sendIncidentEmailAlert, extractRoute } from './emailService.js';
+import { emitApplicationGenesisLog, syncKibanaDashboard } from './kibanaService.js';
 
 export const ES_URL = process.env.ELASTICSEARCH_URL || 'http://elasticsearch:9200';
 
-// Global execution lock: ensures two cron ticks never overlap if an incident takes longer than 60s
-let isCronLocked = false;
+// Per-application execution lock & active cron tasks map
+const activeAppLocks = new Set();
+const scheduledCronTasks = new Map();
+
+export function getCronScheduleStatus() {
+  return scheduledCronTasks;
+}
+
+export function getTimeRangeFromCron(cronExpr = '* * * * *') {
+  const parts = String(cronExpr).trim().split(/\s+/);
+  const minutePart = parts[0] || '*';
+  // Add a +2 minute overlap buffer to account for Filebeat harvest/flush delay;
+  // MySQL correlation_id deduplication prevents any duplicate incidents.
+  if (minutePart === '*') return 'now-3m';
+  const stepMatch = minutePart.match(/^\*\/(\d+)$/);
+  if (stepMatch) {
+    const mins = parseInt(stepMatch[1], 10);
+    return `now-${Math.max(3, mins + 2)}m`;
+  }
+  if (minutePart === '0' && parts[1] === '*') return 'now-65m';
+  return 'now-5m';
+}
 
 export function toMySQLDateTime(isoStr) {
   if (!isoStr) return null;
@@ -27,7 +48,16 @@ export function extractMethod(str) {
  * Accurately parses stack trace and log messages to identify genuine repository source files.
  * Maps application / container paths directly to repository relative paths.
  */
-export function parseStackTrace(stackTrace, serviceName = 'user-management-api', message = '') {
+export function parseStackTrace(stackTrace, serviceName = 'network-operations', message = '') {
+  const resolveAppBackendFolder = (svc) => {
+    if (svc === 'incident-tracker-api') return 'incident-tracker/backend/';
+    if (svc && !['user-management-api', 'unknown', 'sampleTestApplication'].includes(svc)) {
+      return `${svc}/backend/`;
+    }
+    return 'network-operations/backend/';
+  };
+  const appBackendFolder = resolveAppBackendFolder(serviceName);
+
   if (stackTrace) {
     const lines = stackTrace.split('\n');
     for (const line of lines) {
@@ -43,16 +73,24 @@ export function parseStackTrace(stackTrace, serviceName = 'user-management-api',
         const colNum = match[3] ? parseInt(match[3], 10) : null;
 
         let repoPath = rawPath;
-        if (repoPath.startsWith('user-management-api/')) {
-          repoPath = 'kibana-logging-demo/backend/' + repoPath.replace(/^user-management-api\//, '');
+        if (repoPath.startsWith('file:///app/')) {
+          repoPath = appBackendFolder + repoPath.replace(/^file:\/\/\/app\//, '');
         } else if (repoPath.startsWith('/app/')) {
-          repoPath = (serviceName === 'incident-tracker-api' ? 'incident-tracker/backend/' : 'kibana-logging-demo/backend/') + repoPath.replace(/^\/app\//, '');
-        } else if (repoPath.includes('kibana-logging-demo/')) {
-          repoPath = repoPath.slice(repoPath.indexOf('kibana-logging-demo/'));
+          repoPath = appBackendFolder + repoPath.replace(/^\/app\//, '');
+        } else if (repoPath.startsWith('network-operations/')) {
+          repoPath = 'network-operations/backend/' + repoPath.replace(/^network-operations\//, '');
+        } else if (repoPath.startsWith('payment-network/')) {
+          repoPath = 'payment-network/backend/' + repoPath.replace(/^payment-network\//, '');
+        } else if (repoPath.startsWith('user-management-api/')) {
+          repoPath = appBackendFolder + repoPath.replace(/^user-management-api\//, '');
+        } else if (repoPath.includes('network-operations/')) {
+          repoPath = repoPath.slice(repoPath.indexOf('network-operations/'));
+        } else if (repoPath.includes('payment-network/')) {
+          repoPath = repoPath.slice(repoPath.indexOf('payment-network/'));
         } else if (repoPath.includes('incident-tracker/')) {
           repoPath = repoPath.slice(repoPath.indexOf('incident-tracker/'));
         } else if (repoPath.startsWith('src/')) {
-          repoPath = 'kibana-logging-demo/backend/' + repoPath;
+          repoPath = appBackendFolder + repoPath;
         }
 
         return {
@@ -72,16 +110,20 @@ export function parseStackTrace(stackTrace, serviceName = 'user-management-api',
     if (logMatch) {
       const fileName = `${logMatch[1]}.js`;
       const funcName = logMatch[2];
-      
-      let repoPath = `kibana-logging-demo/backend/src/controllers/${fileName}`;
+
+      let repoPath = `${appBackendFolder}src/controllers/${fileName}`;
       if (fileName.includes('routes') || fileName.includes('simulate')) {
-        repoPath = `kibana-logging-demo/backend/src/routes/${fileName}`;
+        repoPath = `${appBackendFolder}src/routes/${fileName}`;
+      } else if (fileName.includes('helper')) {
+        repoPath = `${appBackendFolder}src/helpers/${fileName}`;
+      } else if (fileName.includes('service')) {
+        repoPath = `${appBackendFolder}src/services/${fileName}`;
       } else if (fileName.includes('Handler') || fileName.includes('Logger') || fileName.includes('middleware')) {
-        repoPath = `kibana-logging-demo/backend/src/middleware/${fileName}`;
+        repoPath = `${appBackendFolder}src/middleware/${fileName}`;
       } else if (fileName.includes('logger') || fileName.includes('database') || fileName.includes('config')) {
-        repoPath = `kibana-logging-demo/backend/src/config/${fileName}`;
+        repoPath = `${appBackendFolder}src/config/${fileName}`;
       } else if (fileName === 'server.js' || fileName === 'app.js') {
-        repoPath = `kibana-logging-demo/backend/src/${fileName}`;
+        repoPath = `${appBackendFolder}src/${fileName}`;
       }
 
       return {
@@ -154,13 +196,14 @@ export async function fetchCorrelationTimeline(correlationId) {
  * Phase 2: Kibana Log Collection & Deduplication (0 errors -> exits immediately; groups by correlationId)
  * Phase 3: Single-Shot Gemini Analysis & Output (static prompt top + dynamic bottom, stores structured fix)
  */
-export async function executeCronScan(timeRange = 'now-1m') {
-  if (isCronLocked) {
-    console.log(`[Cron] [${new Date().toISOString()}] Previous scan still in progress. Skipping tick to prevent overlapping.`);
-    return { locked: true };
+export async function executeCronScan(timeRange = 'now-1m', appConfig = null) {
+  const lockKey = appConfig?.app_name || '__global__';
+  if (activeAppLocks.has(lockKey)) {
+    console.log(`[Cron] [${new Date().toISOString()}] Previous scan for "${lockKey}" still in progress. Skipping tick.`);
+    return { locked: true, app_name: lockKey };
   }
 
-  isCronLocked = true;
+  activeAppLocks.add(lockKey);
   const tickStartTime = Date.now();
 
   try {
@@ -176,9 +219,30 @@ export async function executeCronScan(timeRange = 'now-1m') {
     }
 
     // =========================================================================
-    // PHASE 2: Kibana Log Collection & Deduplication
+    // PHASE 2: Kibana Log Collection & Deduplication (Per Application if configured)
     // =========================================================================
-    console.log(`[Cron] [${new Date().toISOString()}] Querying Elasticsearch for errors (Filter: ${timeRange})...`);
+    const targetAppName = appConfig?.app_name || null;
+    console.log(`[Cron] [${new Date().toISOString()}] Querying Elasticsearch for errors (App: ${targetAppName || 'ALL'}, Filter: ${timeRange})...`);
+
+    const filters = [
+      {
+        range: {
+          '@timestamp': { gte: timeRange }
+        }
+      }
+    ];
+
+    if (targetAppName) {
+      filters.push({
+        bool: {
+          should: [
+            { term: { 'service.name': targetAppName } },
+            { term: { 'service.name.keyword': targetAppName } }
+          ],
+          minimum_should_match: 1
+        }
+      });
+    }
 
     const errorQuery = {
       size: 100,
@@ -195,13 +259,7 @@ export async function executeCronScan(timeRange = 'now-1m') {
             { range: { 'http.response.status_code': { gte: 500 } } }
           ],
           minimum_should_match: 1,
-          filter: [
-            {
-              range: {
-                '@timestamp': { gte: timeRange }
-              }
-            }
-          ]
+          filter: filters
         }
       }
     };
@@ -214,6 +272,12 @@ export async function executeCronScan(timeRange = 'now-1m') {
 
     if (!esResponse.ok) {
       console.error(`[Elasticsearch] Failed to fetch logs: ${esResponse.status} ${esResponse.statusText}`);
+      if (appConfig?.id) {
+        await pool.query(
+          `UPDATE applications SET last_scanned_at = NOW(), last_scan_status = 'ES_ERROR' WHERE id = ?`,
+          [appConfig.id]
+        ).catch(() => {});
+      }
       return { inserted: 0, error: 'Elasticsearch query failed' };
     }
 
@@ -222,8 +286,14 @@ export async function executeCronScan(timeRange = 'now-1m') {
 
     // 0 errors found: Cron exits immediately (0 Gemini tokens spent!)
     if (hits.length === 0) {
-      console.log(`[Cron] 0 error logs found in ${timeRange}. Exiting immediately (0 Gemini tokens spent).`);
-      return { inserted: 0, totalHits: 0 };
+      console.log(`[Cron] 0 error logs found for "${targetAppName || 'ALL'}" in ${timeRange}. Exiting immediately (0 Gemini tokens spent).`);
+      if (appConfig?.id) {
+        await pool.query(
+          `UPDATE applications SET last_scanned_at = NOW(), last_scan_status = 'OK (0 errors)' WHERE id = ?`,
+          [appConfig.id]
+        ).catch(() => {});
+      }
+      return { inserted: 0, totalHits: 0, app_name: targetAppName };
     }
 
     // Group hits strictly by correlationId.
@@ -244,7 +314,7 @@ export async function executeCronScan(timeRange = 'now-1m') {
     for (const [correlationId, corrHits] of groupedByCorrelation.entries()) {
       // Deduplication against database: check if correlationId already recorded
       const [existing] = await pool.query(
-        'SELECT id, status, ai_review FROM incidents WHERE correlation_id = ? LIMIT 1',
+        'SELECT id, status FROM incidents WHERE correlation_id = ? LIMIT 1',
         [correlationId]
       );
 
@@ -261,7 +331,8 @@ export async function executeCronScan(timeRange = 'now-1m') {
 
       const primarySrc = primaryHit._source || {};
       const logId = primaryHit._id || `${correlationId}-${Date.now()}`;
-      const serviceName = primarySrc['service.name'] || 'user-management-api';
+      const serviceName = primarySrc['service.name'] || appConfig?.app_name || 'network-operations';
+      const appName = appConfig?.display_name || appConfig?.app_name || serviceName;
 
       let httpMethod = null;
       let urlPath = null;
@@ -322,6 +393,7 @@ export async function executeCronScan(timeRange = 'now-1m') {
       const geminiResult = await analyzeIncidentWithGemini({
         repoMap: repoContext.repoMap,
         codeBundle: repoContext.codeBundle,
+        serviceName,
         correlationId,
         httpMethod,
         urlPath,
@@ -332,6 +404,7 @@ export async function executeCronScan(timeRange = 'now-1m') {
       });
 
       const analysis = geminiResult.analysis || {};
+      const emailSummary = analysis.emailSummary || analysis.rootCause || 'Root cause not determined';
       const rootCause = analysis.rootCause || 'Root cause not determined';
       const executionFlow = analysis.executionFlow || 'Execution flow not determined';
       const affectedFilesJson = JSON.stringify(analysis.affectedFiles || []);
@@ -344,33 +417,17 @@ export async function executeCronScan(timeRange = 'now-1m') {
       const fixPatch = snippetFix;
       const aiReviewModel = geminiResult.modelUsed || 'gemini-autonomous';
 
-      // Assemble human-readable AI review markdown for dashboard compatibility
-      const aiReviewMarkdown = `### 🔍 1. Root Cause Analysis
-${rootCause}
-
-### 🗺️ 2. Request Execution Flow
-${executionFlow}
-
-### 🛠️ 3. Proposed Fix & Patch Strategy
-${suggestedDescription}
-
-### 💻 4. Code Diff Snippet
-\`\`\`diff
-${snippetFix || '(Snippet not generated)'}
-\`\`\``;
-
-      // Save Incident + Gemini Structured Fix into Database
+      // Save core incident metadata into incidents table (AI review & fixes are stored strictly in incident_ai_reviews)
       const [insertResult] = await pool.query(
         `INSERT INTO incidents (
-          log_id, correlation_id, service_name, message, error_message,
-          stack_trace, http_method, url_path, status_code, date_time, status, raw_log,
-          ai_review, ai_review_model, root_cause, execution_flow, affected_files,
-          suggested_fix, snippet_fix, fix_patch, fix_file_path, fix_target_code, fix_replacement_code, fix_new_code
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          log_id, correlation_id, service_name, app_name, message, error_message,
+          stack_trace, http_method, url_path, status_code, date_time, status, raw_log
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?)`,
         [
           logId,
           correlationId,
           serviceName,
+          appConfig?.app_name || serviceName,
           message,
           errorMessage,
           stackTrace,
@@ -378,33 +435,30 @@ ${snippetFix || '(Snippet not generated)'}
           urlPath,
           statusCode,
           dateTime,
-          sanitizedRawLog,
-          aiReviewMarkdown,
-          aiReviewModel,
-          rootCause,
-          executionFlow,
-          affectedFilesJson,
-          suggestedDescription,
-          snippetFix,
-          fixPatch,
-          fixFilePath,
-          fixTargetCode,
-          fixReplacementCode,
-          fixNewCode
+          sanitizedRawLog
         ]
       );
 
       insertedCount++;
       const newIncidentId = insertResult.insertId;
-      console.log(`[Cron] Incident #${newIncidentId} recorded with cached Gemini structured fix.`);
 
-      // Send Alert Email:
-      // Includes error details, root cause, execution flow, AND suggested code fix snippet in the email!
-      // Action button triggers PR creation on demand using the cached fix.
+      // Save FULL Picture, Code Analysis, Unified Diff, Complete Fix & PR Description into incident_ai_reviews (FK -> incidents.id)
+      await saveIncidentAiReview({
+        incidentId: newIncidentId,
+        appName: appConfig?.app_name || serviceName,
+        modelUsed: aiReviewModel,
+        analysis
+      });
+
+      console.log(`[Cron] Incident #${newIncidentId} recorded for app "${appName}" with full PR review saved in incident_ai_reviews.`);
+
+      // Send Concise Email Alert (keeps email lightweight while full PR details live in incident_ai_reviews):
       sendIncidentEmailAlert({
         id: newIncidentId,
         correlationId,
         serviceName,
+        appName,
+        alertEmail: appConfig?.alert_email || null,
         message,
         errorMessage,
         stackTrace,
@@ -412,7 +466,7 @@ ${snippetFix || '(Snippet not generated)'}
         urlPath,
         statusCode,
         dateTime,
-        rootCause,
+        rootCause: emailSummary,
         executionFlow,
         suggestedFix: suggestedDescription,
         snippetFix,
@@ -423,30 +477,88 @@ ${snippetFix || '(Snippet not generated)'}
       });
     }
 
+    if (appConfig?.id) {
+      const scanStatus = insertedCount > 0 ? `INCIDENT (${insertedCount} new)` : `OK (${hits.length} checked)`;
+      await pool.query(
+        `UPDATE applications SET last_scanned_at = NOW(), last_scan_status = ? WHERE id = ?`,
+        [scanStatus, appConfig.id]
+      ).catch(() => {});
+    }
+
     const elapsedTotal = Date.now() - tickStartTime;
-    console.log(`[Cron] [${new Date().toISOString()}] Scan completed in ${elapsedTotal}ms. Inserted ${insertedCount} new incident(s).`);
-    return { inserted: insertedCount, totalHits: hits.length };
+    console.log(`[Cron] [${new Date().toISOString()}] Scan for "${targetAppName || 'ALL'}" completed in ${elapsedTotal}ms. Inserted ${insertedCount} new incident(s).`);
+    return { inserted: insertedCount, totalHits: hits.length, app_name: targetAppName };
   } catch (err) {
     console.error('[Cron] Error executing cron scan:', err.message);
+    if (appConfig?.id) {
+      await pool.query(
+        `UPDATE applications SET last_scanned_at = NOW(), last_scan_status = 'SCAN_ERROR' WHERE id = ?`,
+        [appConfig.id]
+      ).catch(() => {});
+    }
     return { inserted: 0, error: err.message };
   } finally {
-    isCronLocked = false;
+    activeAppLocks.delete(lockKey);
   }
 }
 
 /**
- * Backwards-compatible export for existing routes
+ * Backwards-compatible export for existing routes (scans all active apps or global)
  */
 export async function scanKibanaLogs(timeRange = 'now-1m') {
-  return executeCronScan(timeRange);
+  return executeCronScan(timeRange, null);
 }
 
 /**
- * Initialize 1-minute background cron job
+ * Dynamically syncs node-cron tasks with all ACTIVE applications in the database.
  */
-export function startLogScannerCron() {
-  cron.schedule('* * * * *', async () => {
-    await executeCronScan('now-1m');
-  });
-  console.log('[Cron] Scheduled to run every 1 minute (* * * * *), filtering strictly past 1 minute logs (now-1m)');
+export async function syncApplicationCrons() {
+  // Stop all existing scheduled tasks
+  for (const [appId, task] of scheduledCronTasks.entries()) {
+    try {
+      task.stop();
+    } catch (e) {}
+    scheduledCronTasks.delete(appId);
+  }
+
+  try {
+    const [apps] = await pool.query("SELECT * FROM applications WHERE status = 'ACTIVE'");
+    for (const app of apps) {
+      if (!cron.validate(app.cron_interval)) {
+        console.warn(`[CronManager] Invalid cron_interval "${app.cron_interval}" for app "${app.app_name}". Skipping.`);
+        continue;
+      }
+
+      const timeRange = getTimeRangeFromCron(app.cron_interval);
+      const task = cron.schedule(
+        app.cron_interval,
+        async () => {
+          await executeCronScan(timeRange, app);
+        },
+        { recoverMissedExecutions: true }
+      );
+      scheduledCronTasks.set(app.id, task);
+      console.log(`[CronManager] Scheduled "${app.app_name}" (${app.display_name}) at "${app.cron_interval}" (window: ${timeRange})`);
+    }
+  } catch (err) {
+    console.error('[CronManager] Failed to sync application crons:', err.message);
+  }
+}
+
+/**
+ * Initialize dynamic per-application cron jobs & emit genesis logs for seeded apps
+ */
+export async function startLogScannerCron() {
+  await syncApplicationCrons();
+
+  // Ensure seeded applications appear in Kibana immediately on startup
+  try {
+    const [apps] = await pool.query("SELECT * FROM applications WHERE status = 'ACTIVE'");
+    for (const app of apps) {
+      await emitApplicationGenesisLog(app);
+    }
+    await syncKibanaDashboard(null);
+  } catch (err) {
+    console.warn('[CronManager] Initial Kibana sync warning:', err.message);
+  }
 }

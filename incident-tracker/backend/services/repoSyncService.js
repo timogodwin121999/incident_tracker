@@ -1,8 +1,12 @@
 import fs from 'fs';
 import path from 'path';
-import { execSync } from 'child_process';
+import { exec, execSync } from 'child_process';
+import { promisify } from 'util';
 import { buildRepoMap, packCodeBundle } from './generateRepoMap.js';
 
+const execAsync = promisify(exec);
+
+let syncInFlightPromise = null;
 let memoryCache = {
   sha: null,
   repoMap: null,
@@ -32,6 +36,42 @@ export function getLocalRepoDir() {
 
   // Fallback to process.cwd()/local-repo-mirror
   return path.resolve(process.cwd(), 'local-repo-mirror');
+}
+
+/**
+ * Determine workspace directory containing active local app modules (e.g. unpushed branches)
+ */
+export function getWorkspaceDir() {
+  if (process.env.WORKSPACE_DIR && fs.existsSync(process.env.WORKSPACE_DIR)) {
+    return path.resolve(process.env.WORKSPACE_DIR);
+  }
+  const dockerWorkspace = '/app/workspace';
+  if (fs.existsSync(dockerWorkspace)) {
+    return dockerWorkspace;
+  }
+  const hostWorkspace = path.resolve(process.cwd(), '../..');
+  if (fs.existsSync(path.join(hostWorkspace, 'docker-compose.yml'))) {
+    return hostWorkspace;
+  }
+  return null;
+}
+
+/**
+ * List workspace app folders that do not yet exist in local-repo-mirror
+ */
+function getMissingWorkspaceApps(repoDir, workspaceDir) {
+  if (!workspaceDir || !fs.existsSync(workspaceDir)) return [];
+  const skip = new Set(['local-repo-mirror', 'node_modules', '.git', '.cache', 'mysql-init']);
+  try {
+    return fs
+      .readdirSync(workspaceDir, { withFileTypes: true })
+      .filter(d => d.isDirectory() && !d.name.startsWith('.') && !skip.has(d.name))
+      .filter(d => !fs.existsSync(path.join(repoDir, d.name)))
+      .map(d => d.name)
+      .sort();
+  } catch (e) {
+    return [];
+  }
 }
 
 /**
@@ -68,111 +108,149 @@ export function ensureLocalMirrorExists(repoDir) {
  * Pulls latest code, checks commit hash (HEAD), and re-indexes only if SHA changed.
  */
 export async function syncAndMapRepo() {
-  const repoDir = getLocalRepoDir();
-  const cacheDir = path.join(repoDir, '.cache');
-  const lastShaFile = path.join(cacheDir, 'last_sha.txt');
-  const repoMapFile = path.join(cacheDir, 'REPO_MAP.md');
-  const codeBundleFile = path.join(cacheDir, 'CODE_BUNDLE.txt');
-
-  ensureLocalMirrorExists(repoDir);
-
-  const branch = process.env.GITHUB_BRANCH || 'main';
-  const token = process.env.GITHUB_TOKEN;
-  const owner = process.env.GITHUB_OWNER;
-  const repo = process.env.GITHUB_REPO;
-
-  // 1. Pull latest code locally
-  try {
-    const gitEnv = {
-      ...process.env,
-      GIT_TERMINAL_PROMPT: '0'
-    };
-
-    if (token && owner && repo) {
-      const authOrigin = `https://${token}@github.com/${owner}/${repo}.git`;
-      try {
-        execSync(`git remote set-url origin "${authOrigin}"`, { cwd: repoDir, env: gitEnv, stdio: 'ignore' });
-      } catch (e) {}
-    }
-
-    execSync(`git fetch origin ${branch} && git reset --hard origin/${branch}`, {
-      cwd: repoDir,
-      env: gitEnv,
-      stdio: 'pipe',
-      timeout: 10000
-    });
-  } catch (pullErr) {
-    console.warn(`[RepoSync] Warning: git fetch failed (${pullErr.message}). Continuing with local mirror state.`);
-  }
-
-  // 2. Read commit hash (HEAD)
-  let currentSha = 'unknown';
-  try {
-    currentSha = execSync('git rev-parse HEAD', { cwd: repoDir, encoding: 'utf-8' }).trim();
-  } catch (e) {
-    console.warn('[RepoSync] Could not read git rev-parse HEAD:', e.message);
-  }
-
-  fs.mkdirSync(cacheDir, { recursive: true });
-
-  // 3. Compare with last_sha.txt
-  let cachedSha = null;
-  if (fs.existsSync(lastShaFile)) {
-    try {
-      cachedSha = fs.readFileSync(lastShaFile, 'utf-8').trim();
-    } catch (e) {}
-  }
-
-  const cacheFilesExist = fs.existsSync(repoMapFile) && fs.existsSync(codeBundleFile);
-
-  if (cachedSha && cachedSha === currentSha && cacheFilesExist) {
-    // Same SHA (99% of ticks): Skips scanning completely, loads from disk/memory in 1ms
-    if (!memoryCache.repoMap || memoryCache.sha !== currentSha) {
-      memoryCache = {
-        sha: currentSha,
-        repoMap: fs.readFileSync(repoMapFile, 'utf-8'),
-        codeBundle: fs.readFileSync(codeBundleFile, 'utf-8'),
-        lastChecked: Date.now()
-      };
-    }
-
+  // Fast-path: if synced within last 30s, return immediately without blocking git
+  if (memoryCache.repoMap && (Date.now() - memoryCache.lastChecked < 30000)) {
     return {
-      sha: currentSha,
+      sha: memoryCache.sha,
       repoMap: memoryCache.repoMap,
       codeBundle: memoryCache.codeBundle,
-      repoDir,
+      repoDir: getLocalRepoDir(),
       rebuilt: false
     };
   }
 
-  // 4. New SHA or cache missing: Rebuild REPO_MAP.md and CODE_BUNDLE.txt
-  console.log(`[RepoSync] New commit detected (${currentSha.slice(0, 7)}). Generating REPO_MAP.md and CODE_BUNDLE.txt...`);
+  // Coalesce concurrent cron calls so multiple app crons never block or race
+  if (syncInFlightPromise) {
+    return syncInFlightPromise;
+  }
 
-  const startTime = Date.now();
-  const repoMap = buildRepoMap(repoDir);
-  const codeBundle = packCodeBundle(repoDir);
+  syncInFlightPromise = (async () => {
+    const repoDir = getLocalRepoDir();
+    const cacheDir = path.join(repoDir, '.cache');
+    const lastShaFile = path.join(cacheDir, 'last_sha.txt');
+    const repoMapFile = path.join(cacheDir, 'REPO_MAP.md');
+    const codeBundleFile = path.join(cacheDir, 'CODE_BUNDLE.txt');
 
-  fs.writeFileSync(repoMapFile, repoMap, 'utf-8');
-  fs.writeFileSync(codeBundleFile, codeBundle, 'utf-8');
-  fs.writeFileSync(lastShaFile, currentSha, 'utf-8');
+    ensureLocalMirrorExists(repoDir);
 
-  memoryCache = {
-    sha: currentSha,
-    repoMap,
-    codeBundle,
-    lastChecked: Date.now()
-  };
+    const branch = process.env.GITHUB_BRANCH || 'main';
+    const token = process.env.GITHUB_TOKEN;
+    const owner = process.env.GITHUB_OWNER;
+    const repo = process.env.GITHUB_REPO;
 
-  const elapsed = Date.now() - startTime;
-  console.log(`[RepoSync] Rebuilt REPO_MAP.md (${(repoMap.length / 1024).toFixed(1)} KB) and CODE_BUNDLE.txt (${(codeBundle.length / 1024).toFixed(1)} KB) in ${elapsed}ms.`);
+    // 1. Pull latest code asynchronously (never blocks Node event loop or other crons)
+    try {
+      const gitEnv = {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0'
+      };
 
-  return {
-    sha: currentSha,
-    repoMap,
-    codeBundle,
-    repoDir,
-    rebuilt: true
-  };
+      if (token && owner && repo) {
+        const authOrigin = `https://${token}@github.com/${owner}/${repo}.git`;
+        try {
+          await execAsync(`git remote set-url origin "${authOrigin}"`, { cwd: repoDir, env: gitEnv });
+        } catch (e) {}
+      }
+
+      await execAsync(`git fetch origin ${branch} && git reset --hard origin/${branch}`, {
+        cwd: repoDir,
+        env: gitEnv,
+        timeout: 10000
+      });
+    } catch (pullErr) {
+      console.warn(`[RepoSync] Warning: git fetch failed (${pullErr.message}). Continuing with local mirror state.`);
+    }
+
+    // 2. Read commit hash (HEAD) & detect unpushed local workspace modules
+    let currentSha = 'unknown';
+    try {
+      const { stdout } = await execAsync('git rev-parse HEAD', { cwd: repoDir });
+      currentSha = stdout.trim();
+    } catch (e) {
+      console.warn('[RepoSync] Could not read git rev-parse HEAD:', e.message);
+    }
+
+    const workspaceDir = getWorkspaceDir();
+    const missingApps = getMissingWorkspaceApps(repoDir, workspaceDir);
+    const effectiveSha = missingApps.length > 0
+      ? `${currentSha}+ws:${missingApps.join(',')}`
+      : currentSha;
+
+    fs.mkdirSync(cacheDir, { recursive: true });
+
+    // 3. Compare with last_sha.txt
+    let cachedSha = null;
+    if (fs.existsSync(lastShaFile)) {
+      try {
+        cachedSha = fs.readFileSync(lastShaFile, 'utf-8').trim();
+      } catch (e) {}
+    }
+
+    const cacheFilesExist = fs.existsSync(repoMapFile) && fs.existsSync(codeBundleFile);
+
+    if (cachedSha && cachedSha === effectiveSha && cacheFilesExist) {
+      if (!memoryCache.repoMap || memoryCache.sha !== effectiveSha) {
+        memoryCache = {
+          sha: effectiveSha,
+          repoMap: fs.readFileSync(repoMapFile, 'utf-8'),
+          codeBundle: fs.readFileSync(codeBundleFile, 'utf-8'),
+          lastChecked: Date.now()
+        };
+      } else {
+        memoryCache.lastChecked = Date.now();
+      }
+
+      return {
+        sha: effectiveSha,
+        repoMap: memoryCache.repoMap,
+        codeBundle: memoryCache.codeBundle,
+        repoDir,
+        rebuilt: false
+      };
+    }
+
+    // 4. New SHA or cache missing: Rebuild REPO_MAP.md and CODE_BUNDLE.txt
+    console.log(`[RepoSync] New commit/workspace state detected (${effectiveSha.slice(0, 24)}). Generating REPO_MAP.md and CODE_BUNDLE.txt...`);
+
+    const startTime = Date.now();
+    let repoMap = buildRepoMap(repoDir);
+    let codeBundle = packCodeBundle(repoDir);
+
+    // Overlay active local workspace apps (e.g. network-operations, payment-network) if not yet pushed to origin/main
+    for (const appFolder of missingApps) {
+      const appDir = path.join(workspaceDir, appFolder);
+      repoMap += `\n${buildRepoMap(appDir, appFolder)}`;
+      codeBundle += `\n${packCodeBundle(appDir, appFolder)}`;
+    }
+
+    fs.writeFileSync(repoMapFile, repoMap, 'utf-8');
+    fs.writeFileSync(codeBundleFile, codeBundle, 'utf-8');
+    fs.writeFileSync(lastShaFile, effectiveSha, 'utf-8');
+
+    memoryCache = {
+      sha: effectiveSha,
+      repoMap,
+      codeBundle,
+      lastChecked: Date.now()
+    };
+
+    const elapsed = Date.now() - startTime;
+    console.log(`[RepoSync] Rebuilt REPO_MAP.md (${(repoMap.length / 1024).toFixed(1)} KB) and CODE_BUNDLE.txt (${(codeBundle.length / 1024).toFixed(1)} KB) in ${elapsed}ms.`);
+
+    return {
+      sha: effectiveSha,
+      repoMap,
+      codeBundle,
+      repoDir,
+      rebuilt: true
+    };
+  })();
+
+  try {
+    return await syncInFlightPromise;
+  } finally {
+    syncInFlightPromise = null;
+  }
 }
 
 /**
@@ -203,20 +281,40 @@ export function getCachedRepoContext() {
 }
 
 /**
- * Read file content directly from local mirror instead of GitHub API
+ * Read file content directly from local mirror, falling back to active local workspace mounts
  */
 export function readFileFromLocalMirror(relativeRepoPath) {
+  const cleanRel = String(relativeRepoPath || '').replace(/^[\\/]+/, '');
+  if (!cleanRel) {
+    return { ok: false, error: 'Empty relative file path' };
+  }
+
   const repoDir = getLocalRepoDir();
-  const fullPath = path.join(repoDir, relativeRepoPath);
-  if (fs.existsSync(fullPath)) {
+  const mirrorPath = path.join(repoDir, cleanRel);
+  if (fs.existsSync(mirrorPath) && fs.statSync(mirrorPath).isFile()) {
     return {
       ok: true,
-      content: fs.readFileSync(fullPath, 'utf-8'),
-      fullPath
+      content: fs.readFileSync(mirrorPath, 'utf-8'),
+      fullPath: mirrorPath,
+      origin: 'local-mirror'
     };
   }
+
+  const workspaceDir = getWorkspaceDir();
+  if (workspaceDir) {
+    const workspacePath = path.join(workspaceDir, cleanRel);
+    if (fs.existsSync(workspacePath) && fs.statSync(workspacePath).isFile()) {
+      return {
+        ok: true,
+        content: fs.readFileSync(workspacePath, 'utf-8'),
+        fullPath: workspacePath,
+        origin: 'workspace'
+      };
+    }
+  }
+
   return {
     ok: false,
-    error: `File not found in local repository mirror: ${relativeRepoPath}`
+    error: `File not found in local repository mirror or workspace: ${relativeRepoPath}`
   };
 }
