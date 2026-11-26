@@ -139,6 +139,7 @@ export async function syncAndMapRepo() {
     const repo = process.env.GITHUB_REPO;
 
     // 1. Pull latest code asynchronously (never blocks Node event loop or other crons)
+    let repoCleaned = false;
     try {
       const gitEnv = {
         ...process.env,
@@ -152,11 +153,17 @@ export async function syncAndMapRepo() {
         } catch (e) {}
       }
 
-      await execAsync(`git fetch origin ${branch} && git reset --hard origin/${branch}`, {
-        cwd: repoDir,
-        env: gitEnv,
-        timeout: 10000
-      });
+      const { stdout: pullOut } = await execAsync(
+        `git fetch origin ${branch} && git reset --hard origin/${branch} && git clean -fd -e .cache`,
+        {
+          cwd: repoDir,
+          env: gitEnv,
+          timeout: 30000
+        }
+      );
+      if (pullOut && pullOut.includes('Removing ')) {
+        repoCleaned = true;
+      }
     } catch (pullErr) {
       console.warn(`[RepoSync] Warning: git fetch failed (${pullErr.message}). Continuing with local mirror state.`);
     }
@@ -188,7 +195,7 @@ export async function syncAndMapRepo() {
 
     const cacheFilesExist = fs.existsSync(repoMapFile) && fs.existsSync(codeBundleFile);
 
-    if (cachedSha && cachedSha === effectiveSha && cacheFilesExist) {
+    if (!repoCleaned && cachedSha && cachedSha === effectiveSha && cacheFilesExist) {
       if (!memoryCache.repoMap || memoryCache.sha !== effectiveSha) {
         memoryCache = {
           sha: effectiveSha,
@@ -199,6 +206,8 @@ export async function syncAndMapRepo() {
       } else {
         memoryCache.lastChecked = Date.now();
       }
+
+      console.log(`[RepoSync] HEAD unchanged (${effectiveSha.slice(0, 7)}) — loaded cached REPO_MAP.md & CODE_BUNDLE.txt.`);
 
       return {
         sha: effectiveSha,

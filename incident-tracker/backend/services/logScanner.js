@@ -534,8 +534,7 @@ export async function syncApplicationCrons() {
         app.cron_interval,
         async () => {
           await executeCronScan(timeRange, app);
-        },
-        { recoverMissedExecutions: true }
+        }
       );
       scheduledCronTasks.set(app.id, task);
       console.log(`[CronManager] Scheduled "${app.app_name}" (${app.display_name}) at "${app.cron_interval}" (window: ${timeRange})`);
@@ -549,6 +548,13 @@ export async function syncApplicationCrons() {
  * Initialize dynamic per-application cron jobs & emit genesis logs for seeded apps
  */
 export async function startLogScannerCron() {
+  // Phase 1 startup sync so local-repo-mirror & REPO_MAP.md are fresh immediately
+  try {
+    await syncAndMapRepo();
+  } catch (err) {
+    console.warn('[CronManager] Initial RepoSync warning:', err.message);
+  }
+
   await syncApplicationCrons();
 
   // Ensure seeded applications appear in Kibana immediately on startup
