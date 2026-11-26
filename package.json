@@ -1,0 +1,8 @@
+{
+  "name": "logs-workspace",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "simulate:errors": "node scripts/simulateCascadingErrors.js"
+  }
+}

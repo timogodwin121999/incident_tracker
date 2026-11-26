@@ -146,6 +146,31 @@ export const userApi = {
       method: 'DELETE',
     });
   },
+
+  // Multi-Function Fault Injection & Cascading Error Simulator
+  simulateCascadingFault(scenarioKey, customHeader = '') {
+    const faultMapping = {
+      cascade: 'helper-db',
+      middleware: 'middleware-corrupt-context',
+      dual_bug: 'service-fail,cleanup-fail',
+      custom: customHeader
+    };
+    const headerValue = faultMapping[scenarioKey] || customHeader || 'helper-db';
+    const correlationId = `sim-ui-${scenarioKey}-${Date.now()}`;
+
+    return apiRequest('/api/users', {
+      method: 'POST',
+      headers: {
+        'x-correlation-id': correlationId,
+        'x-request-id': correlationId,
+        'x-simulate-error': headerValue,
+      },
+      body: JSON.stringify({
+        name: `Cascading Simulator (${scenarioKey})`,
+        email: `sim_${scenarioKey}_${Date.now()}@cascade.test`,
+      }),
+    });
+  },
 };
 
 export default userApi;

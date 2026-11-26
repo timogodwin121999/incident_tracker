@@ -138,6 +138,8 @@ services:
       - LOG_FILE_PATH=/app/logs/app.log
     volumes:
       - ./kibana-logging-demo/backend/logs:/app/logs
+      - ./kibana-logging-demo/backend/src:/app/src
+      - ./kibana-logging-demo/backend/scripts:/app/scripts
     networks:
       - logging-net
     depends_on:
@@ -158,6 +160,8 @@ services:
       - VITE_API_TARGET=http://kibana-demo-api:3013
     networks:
       - logging-net
+    volumes:
+      - ./kibana-logging-demo/frontend/src:/app/src
     depends_on:
       - kibana-demo-api
 
@@ -192,6 +196,9 @@ services:
       - EMAIL_FROM=${EMAIL_FROM}
       - EMAIL_TO=${EMAIL_TO}
       - APP_BASE_URL=${APP_BASE_URL}
+      - LOCAL_REPO_DIR=/app/local-repo-mirror
+    volumes:
+      - ./local-repo-mirror:/app/local-repo-mirror
     networks:
       - logging-net
     depends_on:
@@ -214,6 +221,8 @@ services:
       - VITE_API_TARGET=http://incident-tracker-api:3011
     networks:
       - logging-net
+    volumes:
+      - ./incident-tracker/frontend/src:/app/src
     depends_on:
       - incident-tracker-api
 

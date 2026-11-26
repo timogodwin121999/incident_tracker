@@ -15,7 +15,8 @@ import {
   generateAiReview,
   createPullRequest,
   getIncidentPrs,
-  autoFixIncident
+  autoFixIncident,
+  directAutoFixIncident
 } from '../controllers/codeReviewController.js';
 
 const router = Router();
@@ -53,6 +54,7 @@ router.post('/incidents/:id/create-pr', createPullRequest);
 router.get('/incidents/:id/prs', getIncidentPrs);
 
 // Autonomous Auto-Fix & Automatic PR Creation
+router.get('/incidents/:id/autofix-direct', directAutoFixIncident);
 router.post('/incidents/:id/autofix', autoFixIncident);
 
 export default router;

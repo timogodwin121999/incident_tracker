@@ -53,6 +53,38 @@ export async function initDb() {
       await connection.query(`ALTER TABLE incidents ADD COLUMN ai_review_model VARCHAR(50) DEFAULT NULL;`);
     } catch (e) { /* column exists */ }
 
+    // Phase 3 Structured Gemini Review & Cached Code Fix columns
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN root_cause TEXT DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN execution_flow TEXT DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN affected_files TEXT DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN suggested_fix LONGTEXT DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN snippet_fix TEXT DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN fix_patch LONGTEXT DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN fix_file_path VARCHAR(500) DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN fix_target_code LONGTEXT DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN fix_replacement_code LONGTEXT DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+    try {
+      await connection.query(`ALTER TABLE incidents ADD COLUMN fix_new_code LONGTEXT DEFAULT NULL;`);
+    } catch (e) { /* column exists */ }
+
     // 2. Ensure incident_pull_requests table exists
     await connection.query(`
       CREATE TABLE IF NOT EXISTS incident_pull_requests (

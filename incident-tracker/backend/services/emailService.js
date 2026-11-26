@@ -185,11 +185,19 @@ export async function sendIncidentEmailAlert(incident) {
   const statusColor = is5xx ? '#ef4444' : '#f59e0b';
   const statusBg = is5xx ? '#450a0a' : '#451a03';
 
-  // Landing URLs for Autonomous Auto-Fix and Manual Details view
+  // AI Structured Fix Details
+  const rootCause = incident.rootCause || incident.root_cause || null;
+  const executionFlow = incident.executionFlow || incident.execution_flow || null;
+  const suggestedFix = incident.suggestedFix || incident.suggested_fix || null;
+  const snippetFix = incident.snippetFix || incident.snippet_fix || incident.fixPatch || incident.fix_patch || null;
+  const fixPatch = snippetFix;
+  const fixFilePath = incident.fixFilePath || incident.fix_file_path || (parsedLoc ? parsedLoc.repoPath : null);
+
+  // Landing URLs for On-Demand Auto-Fix and Manual Details view
   const appBaseUrl = process.env.APP_BASE_URL || '';
-  const incidentAutofixUrl = appBaseUrl
-    ? `${appBaseUrl.replace(/\/+$/, '')}/autofix/${incidentId}`
-    : `/autofix/${incidentId}`;
+  const publicApiUrl = process.env.PUBLIC_API_URL || appBaseUrl || 'http://127.0.0.1:3011';
+  const directAutofixUrl = `${publicApiUrl.replace(/\/+$/, '')}/api/incidents/${incidentId}/autofix-direct`;
+  const incidentAutofixUrl = directAutofixUrl;
   const incidentDetailsUrl = appBaseUrl
     ? `${appBaseUrl.replace(/\/+$/, '')}/details/${incidentId}`
     : `/details/${incidentId}`;
@@ -429,14 +437,49 @@ export async function sendIncidentEmailAlert(incident) {
                 <div class="stack-box">${stackTrace}</div>
               ` : ''}
 
+              <!-- Gemini AI Root Cause Analysis -->
+              ${rootCause ? `
+                <div class="section-title">🧠 Gemini AI Root Cause Analysis:</div>
+                <div style="background: #0b1528; border: 1px solid #1e3a8a; border-left: 4px solid #38bdf8; border-radius: 8px; padding: 14px 18px; color: #e2e8f0; font-size: 13px; line-height: 1.6; margin-bottom: 20px;">
+                  ${rootCause}
+                </div>
+              ` : ''}
+
+              <!-- Request Execution Flow -->
+              ${executionFlow ? `
+                <div class="section-title">🗺️ Request Execution Path:</div>
+                <div style="background: #020617; border: 1px solid #1e293b; border-radius: 8px; padding: 12px 16px; font-family: 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 12px; color: #94a3b8; white-space: pre-wrap; line-height: 1.5; margin-bottom: 20px;">${executionFlow}</div>
+              ` : ''}
+
+              <!-- Suggested Code Fix & Snippet -->
+              ${(suggestedFix || snippetFix) ? `
+                <div class="section-title">💻 AI Suggested Code Fix (${fixFilePath || 'Source Code'}):</div>
+                <div style="background: #020617; border: 1px solid #059669; border-radius: 8px; padding: 18px; margin-bottom: 24px;">
+                  ${suggestedFix ? `
+                    <div style="font-size: 13px; color: #34d399; font-weight: 600; line-height: 1.5; margin-bottom: 12px;">
+                      ⚡ ${suggestedFix}
+                    </div>
+                  ` : ''}
+                  ${snippetFix ? `
+                    <div style="font-size: 11px; color: #94a3b8; margin-bottom: 6px; font-weight: 600; text-transform: uppercase;">
+                      Code Change Diff Snippet:
+                    </div>
+                    <div style="font-family: 'SFMono-Regular', Consolas, Menlo, monospace; font-size: 12px; color: #f1f5f9; background: #0b1120; padding: 14px; border-radius: 6px; overflow-x: auto; white-space: pre-wrap; line-height: 1.6; border: 1px solid #1e293b;">${snippetFix}</div>
+                  ` : ''}
+                </div>
+              ` : ''}
+
               <!-- Main Call-to-action Button -->
               <div class="btn-container">
-                <a href="${incidentAutofixUrl}" class="action-btn" target="_blank" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); font-weight: 700; font-size: 14px; text-decoration: none; padding: 14px 28px; border-radius: 8px; display: inline-block; color: #ffffff;">
-                  ⚡ Auto-Fix Incident & Raise PR &rarr;
+                <a href="${directAutofixUrl}" class="action-btn" target="_blank" style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); font-weight: 800; font-size: 15px; text-decoration: none; padding: 14px 28px; border-radius: 8px; display: inline-block; color: #ffffff; box-shadow: 0 4px 14px rgba(16, 185, 129, 0.4); letter-spacing: 0.2px;">
+                  🚀 Approve Fix & Raise Pull Request on GitHub &rarr;
                 </a>
-                <div style="margin-top: 12px; font-size: 12px;">
-                  <a href="${incidentDetailsUrl}" target="_blank" style="color: #94a3b8; text-decoration: underline;">
-                    Or review incident details manually &rarr;
+                <div style="margin-top: 8px; font-size: 12px; color: #94a3b8;">
+                  Uses cached Gemini fix &bull; Opens GitHub PR on demand &bull; Tab auto-closes
+                </div>
+                <div style="margin-top: 14px; font-size: 12px;">
+                  <a href="${incidentDetailsUrl}" target="_blank" style="color: #64748b; text-decoration: underline;">
+                    Or review incident details manually in tracker &rarr;
                   </a>
                 </div>
               </div>

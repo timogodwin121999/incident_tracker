@@ -32,3 +32,10 @@ Thumbs.db
 *.njsproj
 *.sln
 *.sw?
+
+# Local Repository Mirror for AI Analysis & Code Mapping
+/local-repo-mirror/
+local-repo-mirror/
+repo-mirror/
+/repo-mirror/
+

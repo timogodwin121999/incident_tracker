@@ -1,5 +1,6 @@
 import prisma from '../config/database.js';
 import { logger } from '../config/logger.js';
+import { userService } from '../services/user.service.js';
 
 const APP_NAME = 'user-management-api';
 const FILE_NAME = 'user.controller.js';
@@ -48,24 +49,11 @@ export const userController = {
         return res.status(400).json({ error: 'Email is required', correlationId });
       }
 
-      // Check duplicate email
-      const existingUser = await prisma.user.findUnique({
-        where: { email: email.trim().toLowerCase() },
-      });
-
-      if (existingUser) {
-        logger.warn(`${APP_NAME} :: ${FILE_NAME} :: createUser :: email already exists (${email.trim()})`, correlationId);
-        return res.status(409).json({ error: `User with email '${email.trim()}' already exists`, correlationId });
-      }
-
-      logger.info(`${APP_NAME} :: ${FILE_NAME} :: createUser :: inserting user into database`, correlationId);
-
-      const newUser = await prisma.user.create({
-        data: {
-          name: name.trim(),
-          email: email.trim().toLowerCase(),
-        },
-      });
+      // Delegate to Service Layer (Layer 3) which delegates to Helper Layer (Layer 4)
+      const newUser = await userService.createUser(
+        { name: name.trim(), email: email.trim().toLowerCase() },
+        { correlationId, context: req.context, headers: req.headers }
+      );
 
       logger.info(`${APP_NAME} :: ${FILE_NAME} :: createUser :: user created successfully with ID ${newUser.id}`, correlationId);
       logger.trace(`${APP_NAME} :: ${FILE_NAME} :: createUser :: ${JSON.stringify(newUser)}`, correlationId);
@@ -77,6 +65,9 @@ export const userController = {
         correlationId,
       });
     } catch (error) {
+      if (error.statusCode === 409) {
+        return res.status(409).json({ error: error.message, correlationId });
+      }
       logger.error(`${APP_NAME} :: ${FILE_NAME} :: createUser :: failed to create user`, correlationId, error);
       next(error);
     }
