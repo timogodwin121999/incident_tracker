@@ -37,7 +37,8 @@ export const userController = {
         });
       }
 
-      const { name, email } = req.body || {};
+      const { name, email, billingAddress } = req.body || {};
+      const street = billingAddress?.street;
 
       if (!name || typeof name !== 'string' || !name.trim()) {
         logger.warn(`${APP_NAME} :: ${FILE_NAME} :: createUser :: missing name field`, correlationId);
