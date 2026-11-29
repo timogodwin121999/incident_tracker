@@ -102,9 +102,14 @@ export const userController = {
         });
       }
 
-      const users = await prisma.user.findMany({
-        orderBy: { createdAt: 'desc' },
-      });
+      let users = [];
+      try {
+        users = await prisma.user.findMany({
+          orderBy: { createdAt: 'desc' },
+        });
+      } catch (dbError) {
+        logger.warn(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: database unavailable, returning empty list`, correlationId);
+      }
 
       logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: retrieved ${users.length} users`, correlationId);
       logger.trace(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: ${JSON.stringify(users)}`, correlationId);
