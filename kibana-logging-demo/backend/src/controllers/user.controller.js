@@ -104,6 +104,9 @@ export const userController = {
 
       const users = await prisma.user.findMany({
         orderBy: { createdAt: 'desc' },
+      }).catch(err => {
+        logger.error('Database connection failed or query error', correlationId, err);
+        throw err;
       });
 
       logger.info(`${APP_NAME} :: ${FILE_NAME} :: getAllUsers :: retrieved ${users.length} users`, correlationId);
