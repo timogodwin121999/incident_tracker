@@ -1,8 +1,7 @@
 import cron from 'node-cron';
 import pool from '../config/db.js';
-import { syncAndMapRepo, getCachedRepoContext } from './repoSyncService.js';
 import { sanitizeObject, formatChronologicalTimeline } from './logSanitizer.js';
-import { analyzeIncidentWithGemini } from './geminiStructuredService.js';
+import { analyzeIncidentWithGemini, formatAiReviewMarkdown } from './geminiStructuredService.js';
 import { sendIncidentEmailAlert, extractRoute } from './emailService.js';
 
 export const ES_URL = process.env.ELASTICSEARCH_URL || 'http://elasticsearch:9200';
@@ -150,9 +149,8 @@ export async function fetchCorrelationTimeline(correlationId) {
 
 /**
  * Main Cron Execution Pipeline
- * Phase 1: Repo Sync & Map (checks commit hash, cached in 1ms if SHA unchanged)
- * Phase 2: Kibana Log Collection & Deduplication (0 errors -> exits immediately; groups by correlationId)
- * Phase 3: Single-Shot Gemini Analysis & Output (static prompt top + dynamic bottom, stores structured fix)
+ * Phase 1: Kibana Log Collection & Deduplication (0 errors -> exits immediately; groups by correlationId)
+ * Phase 2: Unified Gemini Analysis (reads source code from GitHub, stores structured fix & sends alert email)
  */
 export async function executeCronScan(timeRange = 'now-1m') {
   if (isCronLocked) {
@@ -165,18 +163,7 @@ export async function executeCronScan(timeRange = 'now-1m') {
 
   try {
     // =========================================================================
-    // PHASE 1: Startup & Every-Minute Repo Prep
-    // =========================================================================
-    let repoContext;
-    try {
-      repoContext = await syncAndMapRepo();
-    } catch (repoErr) {
-      console.warn(`[Cron] Repo sync warning (${repoErr.message}). Using memory or disk cache.`);
-      repoContext = getCachedRepoContext() || { repoMap: '', codeBundle: '', sha: 'unknown' };
-    }
-
-    // =========================================================================
-    // PHASE 2: Kibana Log Collection & Deduplication
+    // PHASE 1: Kibana Log Collection & Deduplication
     // =========================================================================
     console.log(`[Cron] [${new Date().toISOString()}] Querying Elasticsearch for errors (Filter: ${timeRange})...`);
 
@@ -315,13 +302,12 @@ export async function executeCronScan(timeRange = 'now-1m') {
       const sanitizedRawLog = JSON.stringify(sanitizeObject(primarySrc));
 
       // =========================================================================
-      // PHASE 3: Single-Shot Gemini Analysis & Output
+      // PHASE 2: Unified Gemini Analysis & Output (GitHub Source + Timeline)
       // =========================================================================
-      console.log(`[Cron] Calling Single-Shot Gemini Analyzer for new Incident (correlationId: ${correlationId})...`);
+      console.log(`[Cron] Calling Gemini Analyzer for new Incident (correlationId: ${correlationId})...`);
 
       const geminiResult = await analyzeIncidentWithGemini({
-        repoMap: repoContext.repoMap,
-        codeBundle: repoContext.codeBundle,
+        serviceName,
         correlationId,
         httpMethod,
         urlPath,
@@ -344,20 +330,8 @@ export async function executeCronScan(timeRange = 'now-1m') {
       const fixPatch = snippetFix;
       const aiReviewModel = geminiResult.modelUsed || 'gemini-autonomous';
 
-      // Assemble human-readable AI review markdown for dashboard compatibility
-      const aiReviewMarkdown = `### 🔍 1. Root Cause Analysis
-${rootCause}
-
-### 🗺️ 2. Request Execution Flow
-${executionFlow}
-
-### 🛠️ 3. Proposed Fix & Patch Strategy
-${suggestedDescription}
-
-### 💻 4. Code Diff Snippet
-\`\`\`diff
-${snippetFix || '(Snippet not generated)'}
-\`\`\``;
+      // Assemble human-readable AI review markdown using the shared formatter
+      const aiReviewMarkdown = geminiResult.reviewMarkdown || formatAiReviewMarkdown(analysis);
 
       // Save Incident + Gemini Structured Fix into Database
       const [insertResult] = await pool.query(

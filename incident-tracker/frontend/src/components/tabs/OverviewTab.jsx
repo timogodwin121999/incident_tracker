@@ -37,7 +37,7 @@ export function OverviewTab({
               <span>📍 Identified Source Code Location</span>
             </span>
             <a
-              href={`https://github.com/timogodwin121999/incident_tracker/blob/main/${parsedLocation.repoPath}#L${parsedLocation.lineNumber}`}
+              href={`https://github.com/timogodwin121999/incident_tracker/blob/feature/gemini-incident-pipeline/${parsedLocation.repoPath}#L${parsedLocation.lineNumber}`}
               target="_blank"
               rel="noopener noreferrer"
               className="text-[11px] text-sky-400 hover:text-sky-300 underline font-mono flex items-center gap-1"

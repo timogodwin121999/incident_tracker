@@ -193,3 +193,18 @@ docker builder prune -f
 - **Kibana Logging Demo API**: [http://127.0.0.1:3013/api/users](http://127.0.0.1:3013/api/users)
 - **Kibana Console**: [http://127.0.0.1:5601](http://127.0.0.1:5601)
 - **Elasticsearch API**: [http://127.0.0.1:9200](http://127.0.0.1:9200)
+
+---
+
+## Sequential Image Pull (If `docker compose up` Hits TLS Timeout)
+
+If pulling all images simultaneously causes a `TLS handshake timeout`, pull the base images one by one and then start the stack:
+
+```powershell
+docker pull node:20-alpine
+docker pull mysql:8.0
+docker pull docker.elastic.co/beats/filebeat:8.15.3
+docker pull docker.elastic.co/kibana/kibana:8.15.3
+docker pull docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+docker compose up -d --build
+```

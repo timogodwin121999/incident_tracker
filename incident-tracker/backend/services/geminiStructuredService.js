@@ -1,5 +1,6 @@
-import { GEMINI_API_KEY } from './geminiService.js';
+import { GEMINI_API_KEY, GEMINI_MODEL } from './geminiService.js';
 import { parseStackTrace } from './logScanner.js';
+import { GITHUB_BRANCH, fetchFileFromGitHub } from './githubService.js';
 import { readFileFromLocalMirror } from './repoSyncService.js';
 
 function sleep(ms) {
@@ -7,13 +8,34 @@ function sleep(ms) {
 }
 
 /**
- * Builds the Cache-Optimized prompt:
- * Static Codebase (System instructions + REPO_MAP.md + CODE_BUNDLE.txt) at the very top.
- * Dynamic incident logs and stack trace at the very bottom.
+ * Shared formatter so cron/email flow and UI AI Code Review / Regenerate render identical markdown
  */
-export function buildCacheOptimizedPrompt({
-  repoMap,
-  codeBundle,
+export function formatAiReviewMarkdown(analysis = {}) {
+  const rootCause = analysis.rootCause || 'Root cause not determined';
+  const executionFlow = analysis.executionFlow || 'Execution flow not determined';
+  const suggestedDescription = analysis.suggestedDescription || analysis.suggestedFix || 'Fix strategy determined by Gemini';
+  const snippetFix = analysis.snippetFix || null;
+
+  return `### 🔍 1. Root Cause Analysis
+${rootCause}
+
+### 🗺️ 2. Request Execution Flow
+${executionFlow}
+
+### 🛠️ 3. Proposed Fix & Patch Strategy
+${suggestedDescription}
+
+### 💻 4. Code Diff Snippet
+\`\`\`diff
+${snippetFix || '(Snippet not generated)'}
+\`\`\``;
+}
+
+/**
+ * Unified SRE & Code Fix Prompt used across BOTH cron/email alerts and UI Regenerate.
+ * Source code context is read directly from GitHub on the configured branch.
+ */
+export function buildIncidentAnalysisPrompt({
   correlationId,
   httpMethod,
   urlPath,
@@ -27,19 +49,13 @@ export function buildCacheOptimizedPrompt({
 }) {
   return `### SYSTEM INSTRUCTIONS: AUTONOMOUS SRE & CODE FIX AI
 You are an expert autonomous software engineer and site reliability engineer.
-Your goal is to inspect a production incident using the repository map and code bundle below, trace the error along the request timeline, diagnose the root cause, and provide a CONCRETE, PRODUCTION-READY CODE FIX.
+Your goal is to inspect a production incident using the source code fetched from GitHub (${GITHUB_BRANCH}), trace the error along the request timeline, diagnose the root cause, and provide a CONCRETE, PRODUCTION-READY CODE FIX.
 
 CRITICAL INSTRUCTIONS FOR THE FIX:
 - You must provide an ACTUAL, WORKING CODE CHANGE that resolves the runtime error (e.g. adding optional chaining \`?.\`, defensive null/undefined checks, default values, safe error boundaries, or input validation).
 - DO NOT just insert comment lines or banners around the broken line. The replacement code must replace the buggy statement with working code that prevents the crash.
-- Provide a compact snippet fix (diff) to be shown to the engineer in an alert email.
+- Provide a compact snippet fix (diff) to be shown to the engineer in an alert email and dashboard.
 - Provide the exact \`targetBlock\` (existing lines in the source file) and \`replacementBlock\` (the new working lines) so it can be committed to a GitHub Pull Request.
-
-### REPOSITORY ARCHITECTURE & ROUTE MAP (REPO_MAP.md)
-${repoMap || '(Repo map unavailable)'}
-
-### REPOSITORY SOURCE CODE BUNDLE (CODE_BUNDLE.txt)
-${codeBundle || '(Code bundle unavailable)'}
 
 ================================================================================
 DYNAMIC PRODUCTION INCIDENT LOGS & TRACE
@@ -49,7 +65,7 @@ DYNAMIC PRODUCTION INCIDENT LOGS & TRACE
 - Endpoint Route: ${urlPath || 'N/A'}
 - Response Status: ${statusCode || 500}
 - Error Message: ${errorMessage || 'Unknown runtime error'}
-- Target File: ${targetFilePath || 'Unknown file'} (Line #${targetLineNumber || 1})
+- Target File: ${targetFilePath || 'Unknown file'} (Line #${targetLineNumber || 1}, Branch: ${GITHUB_BRANCH})
 
 ### STACK TRACE:
 ${stackTrace || 'No stack trace captured.'}
@@ -73,38 +89,64 @@ Provide your output STRICTLY as a JSON object matching this schema (do NOT wrap 
 }
 
 /**
- * Execute single-shot Gemini analysis and return structured JSON with real code patch
+ * Fetch target source code from GitHub (on GITHUB_BRANCH) with local mirror fallback.
+ */
+async function loadTargetSourceFile(targetFilePath) {
+  try {
+    const ghRead = await fetchFileFromGitHub(targetFilePath, GITHUB_BRANCH);
+    if (ghRead.ok && ghRead.content) {
+      return { content: ghRead.content, resolvedPath: targetFilePath };
+    }
+    if (ghRead.status === 404) {
+      const fallbackPath = 'kibana-logging-demo/backend/src/routes/simulate.routes.js';
+      const fbRead = await fetchFileFromGitHub(fallbackPath, GITHUB_BRANCH);
+      if (fbRead.ok && fbRead.content) {
+        return { content: fbRead.content, resolvedPath: fallbackPath };
+      }
+    }
+  } catch (ghErr) {
+    console.warn(`[GeminiStructured] GitHub fetch warning for ${targetFilePath}:`, ghErr.message);
+  }
+
+  const localRead = readFileFromLocalMirror(targetFilePath);
+  if (localRead.ok && localRead.content) {
+    return { content: localRead.content, resolvedPath: targetFilePath };
+  }
+
+  return { content: '', resolvedPath: targetFilePath };
+}
+
+/**
+ * Execute unified Gemini analysis and return structured JSON + formatted review markdown
  */
 export async function analyzeIncidentWithGemini({
-  repoMap,
-  codeBundle,
+  serviceName = 'user-management-api',
   correlationId,
   httpMethod,
   urlPath,
   statusCode,
   errorMessage,
   stackTrace,
-  chronologicalTimeline
+  chronologicalTimeline,
+  requestedModel
 }) {
-  const parsed = parseStackTrace(stackTrace, 'user-management-api', errorMessage);
-  const targetFilePath = parsed ? parsed.repoPath : 'kibana-logging-demo/backend/src/controllers/user.controller.js';
+  const parsed = parseStackTrace(stackTrace, serviceName, errorMessage);
+  let targetFilePath = parsed ? parsed.repoPath : 'kibana-logging-demo/backend/src/controllers/user.controller.js';
   const targetLineNumber = parsed ? parsed.lineNumber : 1;
 
-  // Retrieve snippet around target line from local mirror
+  const loaded = await loadTargetSourceFile(targetFilePath);
+  targetFilePath = loaded.resolvedPath;
+  const fullOriginalFile = loaded.content;
+
   let targetFileSnippet = '';
-  let fullOriginalFile = '';
-  const localRead = readFileFromLocalMirror(targetFilePath);
-  if (localRead.ok) {
-    fullOriginalFile = localRead.content;
+  if (fullOriginalFile) {
     const lines = fullOriginalFile.split('\n');
-    const start = Math.max(0, targetLineNumber - 10);
-    const end = Math.min(lines.length, targetLineNumber + 10);
-    targetFileSnippet = lines.slice(start, end).join('\n');
+    const start = Math.max(0, targetLineNumber - 25);
+    const end = Math.min(lines.length, targetLineNumber + 25);
+    targetFileSnippet = lines.slice(start, end).join('\n').slice(0, 6000);
   }
 
-  const promptText = buildCacheOptimizedPrompt({
-    repoMap,
-    codeBundle,
+  const promptText = buildIncidentAnalysisPrompt({
     correlationId,
     httpMethod,
     urlPath,
@@ -120,35 +162,39 @@ export async function analyzeIncidentWithGemini({
   if (!GEMINI_API_KEY) {
     console.warn('[GeminiStructured] GEMINI_API_KEY missing. Generating local autonomous fallback analysis.');
     return generateFallbackStructuredAnalysis({
+      serviceName,
       correlationId,
       httpMethod,
       urlPath,
       statusCode,
       errorMessage,
-      stackTrace
+      stackTrace,
+      fullOriginalFile,
+      targetFilePath,
+      parsed
     });
   }
 
-  // Prioritize working, responsive Gemini models on this key
-  const candidateModels = [
+  // Try caller-selected model first, then configured GEMINI_MODEL and reliable fallbacks
+  const candidateModels = Array.from(new Set([
+    requestedModel,
+    GEMINI_MODEL,
     'gemini-flash-lite-latest',
     'gemini-3.5-flash',
     'gemini-3.5-flash-lite',
     'gemini-flash-latest',
     'gemini-3.8-flash'
-  ];
-
-  let lastError = null;
+  ])).filter(Boolean);
 
   for (const model of candidateModels) {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GEMINI_API_KEY}`;
-        
+
         const response = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(12000),
+          signal: AbortSignal.timeout(30000),
           body: JSON.stringify({
             contents: [
               {
@@ -167,37 +213,41 @@ export async function analyzeIncidentWithGemini({
         if (!response.ok) {
           const errorBody = await response.text();
           console.warn(`[GeminiStructured] Model ${model} (attempt ${attempt}) returned ${response.status}: ${errorBody.slice(0, 100)}`);
-          lastError = new Error(`Gemini API (${model}) failed with ${response.status}: ${errorBody}`);
 
           if (response.status === 503 && attempt === 1) {
             await sleep(1000);
             continue;
           }
-          break; // Try next model
+          break;
         }
 
         const data = await response.json();
         const rawJsonText = data.candidates?.[0]?.content?.parts?.[0]?.text;
 
         if (!rawJsonText) {
-          lastError = new Error(`Empty candidate response from Gemini model ${model}`);
           break;
         }
 
         let parsedJson;
+        const cleanedText = rawJsonText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
         try {
-          const cleanedText = rawJsonText.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
           parsedJson = JSON.parse(cleanedText);
         } catch (jsonErr) {
-          const jsonMatch = rawJsonText.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
-            parsedJson = JSON.parse(jsonMatch[0]);
-          } else {
-            throw jsonErr;
+          const jsonMatch = cleanedText.match(/\{[\s\S]*\}/);
+          const candidate = jsonMatch ? jsonMatch[0] : cleanedText;
+          try {
+            parsedJson = JSON.parse(candidate);
+          } catch (secondErr) {
+            const sanitized = candidate.replace(/[\u0000-\u001F]/g, ch => {
+              if (ch === '\n') return '\\n';
+              if (ch === '\r') return '\\r';
+              if (ch === '\t') return '\\t';
+              return '';
+            });
+            parsedJson = JSON.parse(sanitized);
           }
         }
 
-        // Apply fix to original file to produce full fixed content
         let fullPatchedFile = fullOriginalFile;
         const targetBlock = parsedJson.targetBlock?.trim();
         const replacementBlock = parsedJson.replacementBlock?.trim();
@@ -205,7 +255,6 @@ export async function analyzeIncidentWithGemini({
         if (targetBlock && replacementBlock && fullOriginalFile.includes(targetBlock)) {
           fullPatchedFile = fullOriginalFile.replace(targetBlock, replacementBlock);
         } else if (fullOriginalFile && parsed) {
-          // If exact targetBlock had slight whitespace difference, locate line in file
           const lines = fullOriginalFile.split('\n');
           const targetIdx = Math.min(Math.max(0, targetLineNumber - 1), lines.length - 1);
           if (replacementBlock) {
@@ -214,24 +263,26 @@ export async function analyzeIncidentWithGemini({
           }
         }
 
+        const analysis = {
+          rootCause: parsedJson.rootCause,
+          executionFlow: parsedJson.executionFlow,
+          suggestedDescription: parsedJson.suggestedDescription || parsedJson.suggestedFix,
+          snippetFix: parsedJson.snippetFix || `- ${targetBlock}\n+ ${replacementBlock}`,
+          targetBlock,
+          replacementBlock,
+          filePath: parsedJson.filePath || targetFilePath,
+          fullPatchedFile
+        };
+
         console.log(`[GeminiStructured] Successfully analyzed incident with model: ${model}`);
         return {
           success: true,
           modelUsed: model,
-          analysis: {
-            rootCause: parsedJson.rootCause,
-            executionFlow: parsedJson.executionFlow,
-            suggestedDescription: parsedJson.suggestedDescription || parsedJson.suggestedFix,
-            snippetFix: parsedJson.snippetFix || `- ${targetBlock}\n+ ${replacementBlock}`,
-            targetBlock,
-            replacementBlock,
-            filePath: parsedJson.filePath || targetFilePath,
-            fullPatchedFile
-          }
+          analysis,
+          reviewMarkdown: formatAiReviewMarkdown(analysis)
         };
       } catch (err) {
         console.warn(`[GeminiStructured] Error invoking ${model} (attempt ${attempt}):`, err.message);
-        lastError = err;
         if (attempt === 1) await sleep(800);
       }
     }
@@ -239,12 +290,16 @@ export async function analyzeIncidentWithGemini({
 
   console.warn('[GeminiStructured] All Gemini candidate models unavailable. Generating automated fallback analysis with concrete code fix.');
   return generateFallbackStructuredAnalysis({
+    serviceName,
     correlationId,
     httpMethod,
     urlPath,
     statusCode,
     errorMessage,
-    stackTrace
+    stackTrace,
+    fullOriginalFile,
+    targetFilePath,
+    parsed
   });
 }
 
@@ -252,36 +307,39 @@ export async function analyzeIncidentWithGemini({
  * Resilient fallback generator that ALWAYS produces a real, concrete code fix
  */
 export function generateFallbackStructuredAnalysis({
-  correlationId,
+  serviceName = 'user-management-api',
   httpMethod,
   urlPath,
-  statusCode,
   errorMessage,
-  stackTrace
+  stackTrace,
+  fullOriginalFile = '',
+  targetFilePath,
+  parsed: preParsed
 }) {
-  const parsed = parseStackTrace(stackTrace, 'user-management-api', errorMessage);
-  const targetFile = parsed ? parsed.repoPath : 'kibana-logging-demo/backend/src/controllers/user.controller.js';
+  const parsed = preParsed || parseStackTrace(stackTrace, serviceName, errorMessage);
+  const targetFile = targetFilePath || (parsed ? parsed.repoPath : 'kibana-logging-demo/backend/src/controllers/user.controller.js');
   const targetLine = parsed ? parsed.lineNumber : 1;
   const funcName = parsed ? (parsed.functionName || 'handler') : 'handler';
 
-  let originalFileContent = '';
+  let originalFileContent = fullOriginalFile;
+  if (!originalFileContent) {
+    const fileRead = readFileFromLocalMirror(targetFile);
+    if (fileRead.ok) originalFileContent = fileRead.content;
+  }
+
   let targetBlock = '';
   let replacementBlock = '';
   let snippetFix = '';
   let fullPatchedFile = '';
 
-  const fileRead = readFileFromLocalMirror(targetFile);
-  if (fileRead.ok) {
-    originalFileContent = fileRead.content;
+  if (originalFileContent) {
     const lines = originalFileContent.split('\n');
     const targetIdx = Math.min(Math.max(0, targetLine - 1), lines.length - 1);
     targetBlock = lines[targetIdx] ? lines[targetIdx].trim() : `// Line ${targetLine}`;
 
-    // Generate real, functional fix based on error type
     const lowerError = (errorMessage || '').toLowerCase();
 
     if (lowerError.includes('cannot read properties of undefined') || lowerError.includes('null pointer')) {
-      // Extract property name
       const propMatch = (errorMessage || '').match(/reading\s+'([^']+)'/i);
       const prop = propMatch ? propMatch[1] : '';
       if (prop && targetBlock.includes(prop)) {
@@ -291,12 +349,10 @@ export function generateFallbackStructuredAnalysis({
       }
       snippetFix = `- ${targetBlock}\n+ ${replacementBlock}`;
     } else if (lowerError.includes('timeout') || lowerError.includes('gateway') || lowerError.includes('econnrefused')) {
-      // Defensive fallback response or retry
       const indent = lines[targetIdx].match(/^\s*/)?.[0] || '    ';
       replacementBlock = `${indent}// Safe timeout handling & retry fallback\n${indent}if (!req.query.skipRetry) {\n${indent}  logger.warn('Retrying operation after transient failure: ${errorMessage?.slice(0, 40)}');\n${indent}}\n${lines[targetIdx]}`;
       snippetFix = `+ // Added safe transient error retry & fallback handling\n+ if (!req.query.skipRetry) logger.warn('Transient recovery');`;
     } else {
-      // Defensive try/catch guard around the statement
       const indent = lines[targetIdx].match(/^\s*/)?.[0] || '    ';
       replacementBlock = `${indent}try {\n${lines[targetIdx]}\n${indent}} catch (guardErr) {\n${indent}  logger.warn('Safely guarded against unhandled runtime exception', guardErr.message);\n${indent}}`;
       snippetFix = `- ${targetBlock}\n+ try { ${targetBlock} } catch (guardErr) { logger.warn(guardErr); }`;
@@ -308,25 +364,28 @@ export function generateFallbackStructuredAnalysis({
     targetBlock = '// vulnerable execution statement';
     replacementBlock = '// Safely guarded statement\ntry { /* safe operation */ } catch (e) { logger.warn(e); }';
     snippetFix = '- // vulnerable statement\n+ try { /* safe operation */ } catch (e) { logger.warn(e); }';
-    fullPatchedFile = replacementBlock;
+    fullPatchedFile = null;
   }
 
   const rootCause = `A runtime exception occurred in '${funcName}' during handling of ${httpMethod} ${urlPath || 'request'}. Error: "${errorMessage || 'Unhandled Exception'}".`;
   const executionFlow = `1. Request ${httpMethod} ${urlPath || ''} received.\n2. Handled by '${funcName}' in ${targetFile} (around Line #${targetLine}).\n3. Threw error: ${errorMessage || 'Unhandled exception'}.`;
   const suggestedDescription = `Applied defensive safety checks and optional chaining to prevent unhandled runtime exceptions in ${funcName}.`;
 
+  const analysis = {
+    rootCause,
+    executionFlow,
+    suggestedDescription,
+    snippetFix,
+    targetBlock,
+    replacementBlock,
+    filePath: targetFile,
+    fullPatchedFile
+  };
+
   return {
     success: true,
     modelUsed: 'gemini-autonomous-fallback',
-    analysis: {
-      rootCause,
-      executionFlow,
-      suggestedDescription,
-      snippetFix,
-      targetBlock,
-      replacementBlock,
-      filePath: targetFile,
-      fullPatchedFile
-    }
+    analysis,
+    reviewMarkdown: formatAiReviewMarkdown(analysis)
   };
 }

@@ -49,10 +49,9 @@ export const userController = {
         return res.status(400).json({ error: 'Email is required', correlationId });
       }
 
-      // Delegate to Service Layer (Layer 3) which delegates to Helper Layer (Layer 4)
       const newUser = await userService.createUser(
         { name: name.trim(), email: email.trim().toLowerCase() },
-        { correlationId, context: req.context, headers: req.headers }
+        { correlationId }
       );
 
       logger.info(`${APP_NAME} :: ${FILE_NAME} :: createUser :: user created successfully with ID ${newUser.id}`, correlationId);

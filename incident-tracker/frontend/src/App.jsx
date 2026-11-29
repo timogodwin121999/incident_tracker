@@ -127,7 +127,7 @@ export function App() {
       if (activeIncident.ai_review) {
         setAiReview(activeIncident.ai_review);
         setReviewCached(true);
-        setSelectedModel(activeIncident.ai_review_model || 'gemini-2.5-flash-lite');
+        setSelectedModel(activeIncident.ai_review_model || 'gemini-2.5-flash');
       }
       fetchIncidentPrs(activeIncident.id, false);
       fetchIncidentEmails(activeIncident.id);
@@ -213,9 +213,36 @@ export function App() {
       });
       const data = await res.json();
       if (data.success) {
-        setAiReview(data.review);
-        setReviewCached(data.cached || false);
-        if (data.model) setSelectedModel(data.model);
+        const reviewText = data.aiReview ?? data.review ?? null;
+        const modelUsed = data.modelUsed || data.model || model;
+        setAiReview(reviewText);
+        setReviewCached(Boolean(data.cached));
+        if (modelUsed) setSelectedModel(modelUsed);
+        if (reviewText || data.fixNewCode || data.fixReplacementCode) {
+          const patchFields = {
+            ...(reviewText ? { ai_review: reviewText, ai_review_model: modelUsed } : {}),
+            ...(data.rootCause !== undefined ? { root_cause: data.rootCause } : {}),
+            ...(data.executionFlow !== undefined ? { execution_flow: data.executionFlow } : {}),
+            ...(data.suggestedFix !== undefined ? { suggested_fix: data.suggestedFix } : {}),
+            ...(data.fixPatch !== undefined ? { snippet_fix: data.fixPatch, fix_patch: data.fixPatch } : {}),
+            ...(data.fixFilePath !== undefined ? { fix_file_path: data.fixFilePath } : {}),
+            ...(data.fixTargetCode !== undefined ? { fix_target_code: data.fixTargetCode } : {}),
+            ...(data.fixReplacementCode !== undefined ? { fix_replacement_code: data.fixReplacementCode } : {}),
+            ...(data.fixNewCode !== undefined ? { fix_new_code: data.fixNewCode } : {})
+          };
+          setActiveIncident(prev =>
+            prev && prev.id === activeIncident.id
+              ? { ...prev, ...patchFields }
+              : prev
+          );
+          setIncidents(prev =>
+            prev.map(inc =>
+              inc.id === activeIncident.id
+                ? { ...inc, ...patchFields }
+                : inc
+            )
+          );
+        }
       } else {
         setReviewError(data.error || 'Failed to generate review');
       }
@@ -301,24 +328,63 @@ export function App() {
     setPrResult(null);
     setPrError(null);
 
-    // Preload file content with AI fix if available
-    let baseCode = codeData?.fullContent || '';
-    if (aiReview && codeData?.fullContent) {
-      const codeMatch = aiReview.match(/```(?:javascript|js)?\n([\s\S]*?)```/);
-      if (codeMatch && codeMatch[1]) {
-        const cleanFix = codeMatch[1].trim();
-        const lines = baseCode.split('\n');
-        const targetLine = codeData.targetLine || 1;
+    // Preload file content with AI fix (prioritize exact structured fix over markdown parsing)
+    const originalNormalized = (codeData?.fullContent || '').replace(/\r\n/g, '\n');
+    let baseCode = originalNormalized;
+
+    if (originalNormalized) {
+      const targetCode = (activeIncident.fix_target_code || '').replace(/\r\n/g, '\n').trim();
+      const replacementCode = (activeIncident.fix_replacement_code || '').replace(/\r\n/g, '\n').trim();
+      const storedNewCode = (activeIncident.fix_new_code || '').replace(/\r\n/g, '\n');
+      const targetLine = codeData.targetLine || 1;
+
+      if (targetCode && replacementCode && targetCode !== replacementCode && originalNormalized.includes(targetCode)) {
+        baseCode = originalNormalized.replace(targetCode, replacementCode);
+      } else if (
+        storedNewCode &&
+        storedNewCode.trim() !== originalNormalized.trim() &&
+        storedNewCode.split('\n').length >= Math.max(5, Math.floor(originalNormalized.split('\n').length * 0.7))
+      ) {
+        baseCode = storedNewCode;
+      } else if (replacementCode && !replacementCode.includes('/* safe operation */')) {
+        const lines = originalNormalized.split('\n');
         const targetIdx = Math.max(0, Math.min(targetLine - 1, lines.length - 1));
+        if (replacementCode !== (lines[targetIdx] || '').trim()) {
+          lines[targetIdx] = replacementCode;
+          baseCode = lines.join('\n');
+        }
+      } else if (aiReview) {
+        const diffMatch = aiReview.match(/```diff\n([\s\S]*?)```/);
+        const jsMatch = aiReview.match(/```(?:javascript|js)?\n([\s\S]*?)```/);
 
-        const replacementBlock = [
-          `// [INCIDENT-FIX-START] INC-${activeIncident.id}: Automated fix suggested via Google Gemini`,
-          cleanFix,
-          `// [INCIDENT-FIX-END]`
-        ].join('\n');
+        if (diffMatch && diffMatch[1]) {
+          const diffLines = diffMatch[1].split('\n');
+          const oldBlock = diffLines
+            .filter(l => l.startsWith('-') && !l.startsWith('---'))
+            .map(l => l.slice(1).replace(/^\s?/, ''))
+            .join('\n')
+            .trim();
+          const newBlock = diffLines
+            .filter(l => l.startsWith('+') && !l.startsWith('+++'))
+            .map(l => l.slice(1))
+            .join('\n')
+            .replace(/\n$/, '');
 
-        lines.splice(targetIdx, 1, replacementBlock);
-        baseCode = lines.join('\n');
+          if (oldBlock && newBlock && originalNormalized.includes(oldBlock)) {
+            baseCode = originalNormalized.replace(oldBlock, newBlock);
+          } else if (newBlock) {
+            const lines = originalNormalized.split('\n');
+            const targetIdx = Math.max(0, Math.min(targetLine - 1, lines.length - 1));
+            lines.splice(targetIdx, Math.max(1, oldBlock ? oldBlock.split('\n').length : 1), newBlock);
+            baseCode = lines.join('\n');
+          }
+        } else if (jsMatch && jsMatch[1]) {
+          const cleanFix = jsMatch[1].trim();
+          const lines = originalNormalized.split('\n');
+          const targetIdx = Math.max(0, Math.min(targetLine - 1, lines.length - 1));
+          lines.splice(targetIdx, 1, cleanFix);
+          baseCode = lines.join('\n');
+        }
       }
     }
 
@@ -375,9 +441,14 @@ ${aiReview || 'No formal AI review generated.'}
 
   const calculateLineChanges = () => {
     if (!codeData?.fullContent || !prCode) return 0;
-    const original = codeData.fullContent.split('\n');
-    const modified = prCode.split('\n');
-    return Math.abs(modified.length - original.length);
+    const original = codeData.fullContent.replace(/\r\n/g, '\n').split('\n');
+    const modified = prCode.replace(/\r\n/g, '\n').split('\n');
+    const maxLen = Math.max(original.length, modified.length);
+    let diffCount = 0;
+    for (let i = 0; i < maxLen; i++) {
+      if (original[i] !== modified[i]) diffCount++;
+    }
+    return diffCount;
   };
 
   const handleScanNow = async () => {

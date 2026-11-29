@@ -38,20 +38,24 @@ export function GitHubCodeTab({
     );
   }
 
-  const linesToRender = showFullCode
+  const safeSnippetLines = Array.isArray(codeData.snippetLines)
+    ? codeData.snippetLines
+    : (Array.isArray(codeData.lines) ? codeData.lines : []);
+
+  const linesToRender = showFullCode && codeData.fullContent
     ? codeData.fullContent.split('\n').map((code, idx) => ({
         lineNumber: idx + 1,
         code,
         isErrorLine: (idx + 1) === codeData.targetLine
       }))
-    : codeData.snippetLines;
+    : safeSnippetLines;
 
   return (
     <div className="space-y-4">
       {/* File & Repository Metadata Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-slate-950/80 border border-slate-800 rounded-xl">
         <div className="flex items-center gap-2 text-xs font-mono">
-          <span className="text-purple-400 font-bold">📄 {codeData.repoPath}</span>
+          <span className="text-purple-400 font-bold">📄 {codeData.repoPath || codeData.filePath}</span>
           <span className="text-slate-500">@</span>
           <span className="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 text-[10px]">{codeData.branch}</span>
           <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-400 text-[10px] font-bold border border-rose-500/30">

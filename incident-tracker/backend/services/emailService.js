@@ -179,7 +179,10 @@ export async function sendIncidentEmailAlert(incident) {
   const parsedLoc = parseLocation(stackTrace, service);
   const sourceFilePath = parsedLoc ? `${parsedLoc.repoPath} (Line #${parsedLoc.lineNumber})` : 'Source location not identified';
   const sourceFunction = parsedLoc?.functionName || 'Global / Handler Scope';
-  const githubFileUrl = parsedLoc ? `https://github.com/timogodwin121999/incident_tracker/blob/main/${parsedLoc.repoPath}#L${parsedLoc.lineNumber}` : null;
+  const ghOwner = process.env.GITHUB_OWNER || 'timogodwin121999';
+  const ghRepo = process.env.GITHUB_REPO || 'incident_tracker';
+  const ghBranch = process.env.GITHUB_BRANCH || 'feature/gemini-incident-pipeline';
+  const githubFileUrl = parsedLoc ? `https://github.com/${ghOwner}/${ghRepo}/blob/${ghBranch}/${parsedLoc.repoPath}#L${parsedLoc.lineNumber}` : null;
 
   const is5xx = statusCode >= 500;
   const statusColor = is5xx ? '#ef4444' : '#f59e0b';

@@ -25,8 +25,9 @@ export function AiCodeReviewTab({
             <span className="text-slate-400 text-[11px] font-semibold">Model:</span>
             <select
               value={selectedModel}
+              disabled={loadingReview}
               onChange={(e) => onModelChange(e.target.value)}
-              className="bg-transparent text-amber-300 text-xs font-mono font-medium focus:outline-none cursor-pointer"
+              className="bg-transparent text-amber-300 text-xs font-mono font-medium focus:outline-none cursor-pointer disabled:opacity-50"
             >
               <option value="gemini-2.5-flash" className="bg-slate-900 text-slate-100">
                 gemini-2.5-flash (Default)
@@ -37,14 +38,15 @@ export function AiCodeReviewTab({
               <option value="gemini-3.8-flash" className="bg-slate-900 text-slate-100">
                 gemini-3.8-flash
               </option>
+              {!['gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'].includes(selectedModel) && selectedModel && (
+                <option value={selectedModel} className="bg-slate-900 text-slate-100">
+                  {selectedModel}
+                </option>
+              )}
             </select>
           </div>
 
-          {reviewCached ? (
-            <span className="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-[10px] font-mono">
-              ⚡ Cached (0 API calls)
-            </span>
-          ) : aiReview ? (
+          {aiReview ? (
             <span className="px-2 py-0.5 rounded bg-sky-500/10 text-sky-400 border border-sky-500/30 text-[10px] font-mono">
               ✨ Active: {selectedModel}
             </span>
